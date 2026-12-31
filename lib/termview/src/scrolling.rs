@@ -18,6 +18,18 @@ impl Grid {
 		self.place(ui, term, s);
 	}
 
+	/// Centers the viewport on a fraction of the scrollback map's content.
+	pub fn scroll_to_fraction(&mut self, ui: &mut Document, term: &mut Terminal, at: f64) {
+		let height = self.view.view_h;
+		let top = at.mul_add(self.tail() + height, -height / 2.0);
+		self.scroll_to(ui, term, top);
+	}
+
+	/// Scrolls to a range row, measured from the first row of the live grid.
+	pub fn scroll_to_row(&mut self, ui: &mut Document, term: &mut Terminal, row: i64) {
+		self.scroll_to(ui, term, self.view.layout.top(row));
+	}
+
 	/// Lets go of the content's end with the view where it is, for a fold the
 	/// user opens in a block: what they opened grows below what shows, as if
 	/// they had scrolled there. Wheel travel and glides under way end. A view

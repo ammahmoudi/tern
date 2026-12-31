@@ -3,7 +3,56 @@
 
 use super::*;
 
+/// A command-block transcript's scrollback, as seen by an overview of the grid.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BlockScrollback {
+	/// The scrollable distance above the live end in terminal row heights.
+	pub lines:  usize,
+	/// How many terminal row heights the viewport is back from the live end.
+	pub offset: usize,
+	/// Where the viewport starts, as a fraction of the content.
+	pub start:  f64,
+	/// How much of the content fits in the viewport, as a fraction.
+	pub extent: f64,
+	total:      f64,
+	revision:   u64,
+}
+
 impl Grid {
+	/// The scrollback geometry of a laid-out shell transcript containing
+	/// command blocks; their output can scroll without moving any grid rows.
+	#[must_use]
+	pub fn block_scrollback(&self) -> Option<BlockScrollback> {
+		let view = &self.view;
+		let row = view.layout.row_h;
+		if !view.command_blocks || row <= 0.0 || view.view_h <= 0.0 {
+			return None;
+		}
+		let end = self.tail();
+		let total = end + view.view_h;
+		let at = view.scroll.clamp(0.0, end);
+		Some(BlockScrollback {
+			lines: (end / row).ceil() as usize,
+			offset: ((end - at) / row).ceil() as usize,
+			start: at / total,
+			extent: view.view_h / total,
+			total,
+			revision: view.layout_revision,
+		})
+	}
+
+	/// The terminal's row offset as last drawn, without borrowing its screen.
+	#[must_use]
+	pub const fn drawn_offset(&self) -> usize {
+		self.drawn.offset as usize
+	}
+
+	/// Where a command-block transcript's range row starts, as a map fraction.
+	#[must_use]
+	pub fn scrollback_fraction(&self, view: BlockScrollback, row: i64) -> f64 {
+		(self.view.layout.top(row) / view.total).clamp(0.0, 1.0)
+	}
+
 	/// Whether the last [`Grid::draw`] laid the content out from the
 	/// surface blocks' and the dock's last committed heights: false asks
 	/// the host for another draw once the frame's layout has moved them.
@@ -80,6 +129,7 @@ impl Grid {
 		self.view.stale = !self.surfaces.blocks.is_empty() && (ui.needs_flush() || !has_box);
 		let next = &mut self.view.spans.next;
 		next.clear();
+		let mut command_blocks = false;
 		next.extend(self.surfaces.anchors.iter().map(|&(row, key)| {
 			let h = self
 				.surfaces
@@ -90,12 +140,13 @@ impl Grid {
 					b.height = ui.box_size(b.el).h;
 					b.height
 				});
-			let covered = screen
-				.surfaces()
-				.get(key)
-				.map_or(1, |s| i64::try_from(s.covered_rows().max(1)).unwrap_or(1));
+			let covered = screen.surfaces().get(key).map_or(1, |s| {
+				command_blocks |= s.mode() == stencil_term::SurfaceMode::Block;
+				i64::try_from(s.covered_rows().max(1)).unwrap_or(1)
+			});
 			Span { row, rows: covered, h: f64::from(h).max(row_h) }
 		}));
+		self.view.command_blocks = owner.is_none() && command_blocks;
 		let used = || i64::from(screen.used_rows());
 		let cleared = owner.is_none() && screen.cleared();
 		let first = owner.map_or_else(|| -i64::try_from(history).unwrap_or(i64::MAX), |(row, _)| row);
@@ -166,6 +217,7 @@ impl Grid {
 		{
 			std::mem::swap(&mut spans.blocks, &mut spans.next);
 			self.view.layout = Layout::new(row_h, first, end, &spans.blocks, &spans.gaps);
+			self.view.layout_revision = self.view.layout_revision.wrapping_add(1);
 		}
 		// The dock sits on the pane's bottom edge, not on its last whole row:
 		// ending at the rows instead would leave a gap above the dock that

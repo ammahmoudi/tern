@@ -1931,6 +1931,7 @@ impl Doc for Tern {
 		self.drain_deferred();
 		stage::fit_floor(self);
 		stage::fit(self);
+		super::widgets::follow_scrollback(self);
 		// Below the banners, which placed themselves in the stage's fit.
 		super::needs::place(self);
 		super::pip::fit(self);

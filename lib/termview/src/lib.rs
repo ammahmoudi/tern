@@ -232,6 +232,7 @@ pub use self::{
 	copy::{CopyOutcome, PagedCopy},
 	inline::Control,
 	keys::{Keyboard, OptionAsAlt},
+	layout::BlockScrollback,
 	prompt::{PromptGlyphs, PromptSample},
 	rail::Scrub,
 	surfaces::Cover,
@@ -1240,40 +1241,44 @@ struct Drawn {
 struct Viewport {
 	/// The (offset, lines pushed into the scrollback) last drawn, to tell
 	/// scrolling from output ([`stencil_term::Screen::lines_pushed`]).
-	scrolled:  Option<(usize, u64)>,
+	scrolled:        Option<(usize, u64)>,
 	/// This frame uses pixel positions, including partial grid rows.
-	pixels:    bool,
+	pixels:          bool,
 	/// The content as last laid out.
-	layout:    Layout,
+	layout:          Layout,
+	/// Changes when range rows move in the content, even if its height holds.
+	layout_revision: u64,
+	/// The layout includes command blocks in the shell transcript.
+	command_blocks:  bool,
 	/// What the layout was built from.
-	spans:     Spans,
+	spans:           Spans,
 	/// The range row the tail never scrolls past the top of (its gap
 	/// included) as last laid out: a cleared screen's first row, else the
 	/// row under the live prompt bar.
-	pin:       Option<i64>,
+	pin:             Option<i64>,
 	/// The cursor's range row as last laid out: the tail keeps it in view
 	/// before the pinned row.
-	cursor_at: i64,
+	cursor_at:       i64,
 	/// The scroll position kept across draws.
-	pos:       Pos,
+	pos:             Pos,
 	/// Content y of the viewport's top as last drawn (px).
-	scroll:    f64,
+	scroll:          f64,
 	/// Height of the viewport the content ends in (above the dock, px).
-	view_h:    f64,
+	view_h:          f64,
 	/// The last [`Grid::draw`] laid the blocks out from sizes as last
 	/// flushed, with style and layout pending: [`Grid::laid_out`] asks for
 	/// a draw on the flushed layout.
-	stale:     bool,
+	stale:           bool,
 	/// Where the viewport's top is held inside the block it falls in, which
 	/// places the viewport from layout to layout: the reading position,
 	/// chosen by the user's scrolling ([`Grid::place`]) or opening a fold at
 	/// the end ([`Grid::hold_place`]), and maintained by the UI engine across
 	/// layouts.
-	spot:      Option<Hold>,
+	spot:            Option<Hold>,
 	/// The last layout cut the position it wanted short at the content's
 	/// ends (the held content below what is laid out): the hold stays for
 	/// when the content is tall enough again.
-	clamped:   bool,
+	clamped:         bool,
 }
 
 /// Scrolling under way: wheel travel, glides and the rubber band.

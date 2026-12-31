@@ -57,4 +57,5 @@ mod term_links;
 mod theme_marks;
 mod touch_select;
 mod web;
+mod widget_scrollback;
 mod wrap_indent;

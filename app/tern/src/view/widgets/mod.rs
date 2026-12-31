@@ -34,6 +34,7 @@ pub(crate) use feeds::reattach;
 mod pane;
 #[cfg(native)]
 mod script;
+mod scrollback;
 mod skins;
 mod tree;
 
@@ -343,6 +344,21 @@ pub fn sync(app: &mut Tern) {
 	}
 }
 
+/// Reads scrollback again after the grid moves or settles a command block,
+/// even when no session output or screen offset changed.
+pub(super) fn follow_scrollback(app: &mut Tern) {
+	let Some(was) = app.widgets.drawn.as_ref().and_then(|d| d.lines.as_ref()) else {
+		return;
+	};
+	if app
+		.stage
+		.grid(&app.ui, was.pane)
+		.is_some_and(|grid| was.view.changed(grid))
+	{
+		sync(app);
+	}
+}
+
 /// Inputs that let us reuse a whole skin, before constructing its tree.
 /// Other skins (including plugins) still compare the resulting face.
 struct Drawn {
@@ -356,14 +372,13 @@ struct Drawn {
 
 /// The scrollback skin reads every prompt bar, including the grid's, and
 /// marks the viewport even when scrolling didn't change the screen version.
-#[derive(PartialEq, Eq)]
+#[derive(PartialEq)]
 struct Lines {
+	pane:    u64,
 	history: (u64, u64),
 	grid:    SmallVec<[(i64, Option<i32>); 4]>,
-	lines:   usize,
-	rows:    u16,
+	view:    scrollback::Overview,
 	limit:   usize,
-	offset:  usize,
 	prompt:  bool,
 }
 
@@ -372,7 +387,6 @@ impl Lines {
 		let pane = app.session.focused()?;
 		let screen = pane.term.as_ref()?.screen();
 		if screen.alt_screen()
-			|| screen.history_len() == 0
 			|| app
 				.stage
 				.registered::<stencil_editor::FileHandle>(pane.id)
@@ -381,15 +395,18 @@ impl Lines {
 			return None;
 		}
 		Some(Self {
+			pane:    pane.id,
 			history: screen.history_bars_stamp(),
 			grid:    screen
 				.grid_bars()
 				.map(|(row, bar)| (row, bar.status()))
 				.collect(),
-			lines:   screen.history_len(),
-			rows:    screen.rows(),
-			limit:   app.session.settings.scrollback_lines,
-			offset:  screen.display_offset(),
+			view:    scrollback::Overview::read(screen, app.stage.grid(&app.ui, pane.id)),
+			limit:   app
+				.session
+				.settings
+				.scrollback_lines
+				.max(usize::from(screen.rows())),
 			prompt:  screen.at_shell_prompt(),
 		})
 	}

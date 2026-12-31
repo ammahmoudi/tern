@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- The Scrollback widget now shows and navigates output rendered by Command Views.
+
 ## 1.0.8
 
 ### Breaking Changes

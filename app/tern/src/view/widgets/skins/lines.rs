@@ -26,6 +26,7 @@ use super::{Cx, Face, StyleDef, reading};
 use crate::{
 	view::widgets::{
 		draw::{Glyph, Tree},
+		scrollback::Overview,
 		tree::El,
 	},
 	widgets::{Builtin, Style},
@@ -72,27 +73,18 @@ impl Went {
 
 /// What the focused terminal keeps.
 struct Kept {
-	/// Lines in the scrollback.
-	lines:    usize,
-	/// The screen's rows.
-	rows:     usize,
-	/// The most lines it keeps.
+	/// The viewport and its scrollback.
+	view:     Overview,
+	/// The most grid lines it keeps.
 	limit:    usize,
-	/// Lines the view is scrolled back.
-	offset:   usize,
 	/// Whether the shell marks its commands at all.
 	marked:   bool,
-	/// The commands it holds, oldest first: where each starts (lines from
-	/// the oldest) and how it went.
-	commands: Vec<(usize, Went)>,
+	/// The commands it holds, oldest first: where each starts on the map
+	/// and how it went.
+	commands: Vec<(f64, Went)>,
 }
 
 impl Kept {
-	/// Lines the rail spans: the scrollback and the screen.
-	const fn total(&self) -> usize {
-		self.lines + self.rows
-	}
-
 	/// The commands that failed.
 	fn failed(&self) -> usize {
 		self
@@ -106,7 +98,7 @@ impl Kept {
 /// What it shows in style `style` (a word of [`STYLES`]).
 pub fn face(cx: &Cx<'_>, style: &str) -> Face {
 	let kept = match kept(cx) {
-		Some(kept) if kept.lines > 0 => kept,
+		Some(kept) if kept.view.lines() > 0 || kept.view.kept > 0 => kept,
 		_ => return super::generic(cx, Builtin::Lines, style),
 	};
 	let els = match style {
@@ -136,41 +128,35 @@ fn kept(cx: &Cx<'_>) -> Option<Kept> {
 	if screen.alt_screen() {
 		return None;
 	}
-	let lines = screen.history_len();
-	let rows = usize::from(screen.rows());
+	let grid = cx.app.stage.grid(&cx.app.ui, id);
+	let view = Overview::read(screen, grid);
 	let at_prompt = screen.at_shell_prompt();
-	let bars: Vec<_> = screen.history_bars().chain(screen.grid_bars()).collect();
-	let newest = bars.len().saturating_sub(1);
-	let commands = bars
-		.iter()
-		.enumerate()
-		.filter_map(|(i, (row, bar))| {
-			let went = match bar.status() {
-				Some(0) => Went::Ok,
-				Some(_) => Went::Failed,
-				// The newest bar's command runs unless its prompt waits; an
-				// older one without a status never ran one.
-				None if i == newest && !at_prompt => Went::Running,
-				None => return None,
-			};
-			let at = (lines as i64 + row).clamp(0, (lines + rows) as i64) as usize;
-			Some((at, went))
-		})
-		.collect();
-	Some(Kept {
-		lines,
-		rows,
-		limit: cx.app.session.settings.scrollback_lines.max(rows),
-		offset: screen.display_offset(),
-		marked: !bars.is_empty(),
-		commands,
-	})
+	let mut bars = screen.history_bars().chain(screen.grid_bars()).peekable();
+	let marked = bars.peek().is_some();
+	let mut commands = Vec::new();
+	while let Some((row, bar)) = bars.next() {
+		let went = match bar.status() {
+			Some(0) => Went::Ok,
+			Some(_) => Went::Failed,
+			// The newest bar's command runs unless its prompt waits; an
+			// older one without a status never ran one.
+			None if !at_prompt && bars.peek().is_none() => Went::Running,
+			None => continue,
+		};
+		commands.push((view.mark(grid, row), went));
+	}
+	let limit = cx
+		.app
+		.session
+		.settings
+		.scrollback_lines
+		.max(usize::from(screen.rows()));
+	Some(Kept { view, limit, marked, commands })
 }
 
 /// The rail: the whole scrollback with its commands' ticks and the view's
 /// window, then the count.
 fn rail(k: &Kept) -> Vec<El> {
-	let total = k.total().max(1) as f64;
 	let ticks = |want: Went| {
 		let mut d = String::new();
 		for &(at, went) in &k.commands {
@@ -180,7 +166,7 @@ fn rail(k: &Kept) -> Vec<El> {
 			};
 			if hit {
 				// Half a unit in, so a 1-unit stroke sits on whole pixels.
-				let x = (at as f64 / total * RAIL_W).floor().min(RAIL_W - 1.0) + 0.5;
+				let x = (at * RAIL_W).floor().min(RAIL_W - 1.0) + 0.5;
 				let (top, bottom) = if went == Went::Failed {
 					(1.0, RAIL_H - 1.0)
 				} else {
@@ -191,8 +177,7 @@ fn rail(k: &Kept) -> Vec<El> {
 		}
 		d
 	};
-	let left = k.lines.saturating_sub(k.offset) as f64 / total * 100.0;
-	let width = k.rows as f64 / total * 100.0;
+	let (left, width) = k.view.window();
 	vec![
 		El::span("wg-lines-rail")
 			.kid(
@@ -209,20 +194,20 @@ fn rail(k: &Kept) -> Vec<El> {
 			)
 			.kid(
 				El::span("wg-lines-win")
-					.class_if("back", k.offset > 0)
+					.class_if("back", k.view.offset() > 0)
 					.style(
 						InlineStyle::new()
-							.with(Property::Left, Length::Percent(super::quantize(left, 100.0)))
-							.with(Property::Width, Length::Percent(super::quantize(width, 100.0))),
+							.with(Property::Left, Length::Percent(super::quantize(left * 100.0, 100.0)))
+							.with(Property::Width, Length::Percent(super::quantize(width * 100.0, 100.0))),
 					),
 			),
-		reading("wg-lines-n", compact(k.lines), COMPACT_MAX),
+		reading("wg-lines-n", compact(k.view.lines()), COMPACT_MAX),
 	]
 }
 
 /// The text: how many lines, in the room of the most it keeps.
 fn text(k: &Kept) -> Vec<El> {
-	let lines = match k.lines {
+	let lines = match k.view.lines() {
 		1 => tr!("widgets.skins_lines.label_1_line").into_owned(),
 		n => tr!("widgets.skins_lines.lines_2", n = stencil_i18n::Arg::display(&n)),
 	};
@@ -236,20 +221,17 @@ fn text(k: &Kept) -> Vec<El> {
 /// The count: the list icon, the compact count, and how far back the view
 /// is while it is.
 fn count(k: &Kept) -> Vec<El> {
-	let back = k.offset > 0;
+	let offset = k.view.offset();
+	let back = offset > 0;
 	vec![
 		El::icon("wg-ico", Glyph::Icon(Icon::List)),
-		reading("wg-lines-n", compact(k.lines), COMPACT_MAX),
+		reading("wg-lines-n", compact(k.view.lines()), COMPACT_MAX),
 		El::span("wg-lines-up")
 			.class_if("on", back)
 			.kid(El::icon("wg-lines-arrow", Glyph::Icon(Icon::ArrowUp)))
 			.kid(reading(
 				"wg-lines-by",
-				if back {
-					compact(k.offset)
-				} else {
-					String::new()
-				},
+				if back { compact(offset) } else { String::new() },
 				COMPACT_MAX,
 			)),
 	]
@@ -276,33 +258,36 @@ fn commands(k: &Kept) -> Vec<El> {
 /// The tooltip: the lines against the limit, where the view is, and the
 /// commands.
 fn title(k: &Kept) -> String {
+	let lines = k.view.lines();
 	let mut t = tr!(
 		"widgets.skins_lines.scrollback",
-		value1 = stencil_i18n::Arg::display(&(grouped(k.lines))),
-		value2 = if k.lines == 1 {
+		value1 = stencil_i18n::Arg::display(&(grouped(lines))),
+		value2 = if lines == 1 {
 			tr!("widgets.skins_lines.line")
 		} else {
 			tr!("widgets.skins_lines.line_plural")
 		},
 	);
-	if k.lines >= k.limit {
-		t.push_str(&tr!("widgets.skins_lines.full", limit = grouped(k.limit)));
-	} else {
-		let share = k.lines as f64 * 100.0 / k.limit.max(1) as f64;
-		let share = if share < 1.0 {
-			String::from("<1%")
+	if k.view.blocks.is_none() {
+		if lines >= k.limit {
+			t.push_str(&tr!("widgets.skins_lines.full", limit = grouped(k.limit)));
 		} else {
-			format!("{share:.0}%")
-		};
-		t.push_str(&tr!(
-			"widgets.skins_lines.limit_usage",
-			share = share.as_str(),
-			limit = grouped(k.limit)
-		));
+			let share = lines as f64 * 100.0 / k.limit.max(1) as f64;
+			let share = if share < 1.0 {
+				String::from("<1%")
+			} else {
+				format!("{share:.0}%")
+			};
+			t.push_str(&tr!(
+				"widgets.skins_lines.limit_usage",
+				share = share.as_str(),
+				limit = grouped(k.limit)
+			));
+		}
 	}
-	match k.offset {
+	match k.view.offset() {
 		0 => {},
-		n if n >= k.lines => t.push_str(&tr!("widgets.skins_lines.viewing_top")),
+		_ if k.view.at_top() => t.push_str(&tr!("widgets.skins_lines.viewing_top")),
 		1 => t.push_str(&tr!("widgets.skins_lines.viewing_one_line_up")),
 		n => {
 			t.push_str(&tr!("widgets.skins_lines.viewing_lines_up", n = grouped(n)));

@@ -8640,6 +8640,9 @@ vi = "1 đang chạy"
 zh-Hans = "1 个正在运行"
 zh-Hant = "1 個正在執行"
 
+[widgets.cards_lines.grid_usage]
+en = "Grid: {used} / {limit}"
+
 [widgets.cards_lines.lines]
 en = "{value} lines"
 ar = "عدد الأسطر: {value}"
