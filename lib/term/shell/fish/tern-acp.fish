@@ -268,7 +268,10 @@ function __tern_acp_run --description "Runs the ACP CLI command __tern_acp_enter
 	test "$__ksi_marks_on" = 1; and __ksi_printf '\e]133;C;cmdline_url=%s\a' (string escape --style=url -- $line)
 	__ksi_title $line
 	test "$__ksi_cursor_on" = 1; and __ksi_printf '\e[2 q'
-	eval $cmd
+	# Source reads the command from a pipe; the CLI still needs the terminal's stdin.
+	begin
+		printf 'begin\n%s\nend <&3 3<&-\n' $cmd | source
+	end 3<&0
 	set --local ret $status
 	set -q __tern_ask_status; and set --global __tern_ask_status $ret
 	test "$__ksi_marks_on" = 1; and __ksi_printf '\e]133;D;%s\a' $ret

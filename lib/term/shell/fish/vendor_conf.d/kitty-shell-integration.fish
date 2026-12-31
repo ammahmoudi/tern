@@ -366,8 +366,9 @@ function __ksi_setup --on-event fish_prompt --description "Turns the integration
 	# as ACP chats, unless the user defines their own.
 	if test -n "$TERN_ACP"
 		for cli in claude codex copilot agy vibe opencode pi
-			functions -q $cli; or not command -q $cli
-			or eval "function $cli --wraps $cli; __ksi_acp $cli \$argv; end"
+			functions -q $cli; and continue
+			command -q $cli; or continue
+			printf '%s\n' "function $cli --wraps $cli; __ksi_acp $cli \$argv; end" | source
 		end
 	end
 end
