@@ -1936,6 +1936,7 @@ impl Script {
 				zoom: None,
 				preview: place == P::Preview,
 				title: None,
+				syntax: None,
 				dirty: false,
 				goto,
 			};
