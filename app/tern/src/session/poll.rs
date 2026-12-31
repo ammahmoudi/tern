@@ -76,6 +76,8 @@ impl Session {
 		let mut changed = daemon_changed;
 		let mut screens = false;
 		let mut exits = Vec::new();
+		#[cfg(native)]
+		let mut unstarted = Vec::new();
 		// Agent turns that ended: pane, how.
 		let mut turn_ends = Vec::new();
 		let mut toasts = Vec::new();
@@ -121,6 +123,11 @@ impl Session {
 			screen.set_allow_hyperlinks(hyperlinks);
 			let listened = term.screen().surfaces().listening();
 			screens |= term.pump();
+			#[cfg(native)]
+			if let Some(error) = term.take_start_error() {
+				unstarted.push((pane.id, error));
+				continue;
+			}
 			let events = term.events();
 			let seen = focus == Some(pane.id);
 			#[cfg(native)]
@@ -493,6 +500,11 @@ impl Session {
 			} else {
 				changed |= pane.replay_wake_input();
 			}
+		}
+		#[cfg(native)]
+		for (id, error) in unstarted {
+			self.start_failed(id, &error);
+			changed = true;
 		}
 		#[cfg(native)]
 		self.poll_command_refresh();

@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### Windows
+
+- The window no longer freezes while Windows is slow to start a shell, for example during a virus scan
+
 ## 1.0.8
 
 ### Breaking Changes

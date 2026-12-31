@@ -7,6 +7,101 @@ fn session() -> Session {
 	Session::new(Settings::default(), PathBuf::from("/tmp"), true)
 }
 
+/// Opening a program's file blocks while something else holds it: a virus
+/// scanner on Windows, a file lease here.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_restart_does_not_wait_for_the_system_to_open_the_shell() {
+	use std::{
+		os::{fd::AsRawFd as _, unix::fs::PermissionsExt as _},
+		time::Duration,
+	};
+
+	/// `fcntl`'s command picking the signal a lease holder gets.
+	const F_SETSIG: libc::c_int = 10;
+
+	let tmp = tempfile::tempdir().expect("tmp");
+	let shell = tmp.path().join("shell");
+	std::fs::write(&shell, "#!/bin/sh\nprintf 'name? '\nread line\necho \"got $line\"\nsleep 60\n")
+		.expect("a shell");
+	std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).expect("executable");
+	let mut s = session();
+	s.set_wake(Wake::Noop);
+	s.settings.shell = shell.to_string_lossy().into_owned();
+	let pane = s.focus_id().expect("a pane");
+
+	let held = std::fs::File::open(&shell).expect("the shell's file");
+	let lease = |file: &std::fs::File, command, value: libc::c_int| {
+		// SAFETY: an open descriptor and commands that take an integer.
+		let result = unsafe { libc::fcntl(file.as_raw_fd(), command, value) };
+		assert_eq!(result, 0, "{}", std::io::Error::last_os_error());
+	};
+	// The default signal, SIGIO, would end the test; SIGURG is ignored.
+	lease(&held, F_SETSIG, libc::SIGURG);
+	lease(&held, libc::F_SETLEASE, libc::c_int::from(libc::F_WRLCK));
+	let (release, released) = flume::bounded::<()>(1);
+	stencil_thread::Builder::new("lease-holder", stencil_thread::Qos::User)
+		.spawn(move || {
+			let _ = released.recv_timeout(Duration::from_secs(5));
+			drop(released);
+			lease(&held, libc::F_SETLEASE, libc::c_int::from(libc::F_UNLCK));
+		})
+		.expect("a thread");
+
+	s.restart(pane);
+	let term = s.pane_mut(pane).and_then(|p| p.term.as_mut());
+	term.expect("a terminal to type in").write(b"hello\r");
+	assert!(release.send(()).is_ok(), "the restart waited until the file was let go");
+
+	let deadline = Instant::now() + Duration::from_secs(10);
+	loop {
+		s.poll();
+		let screen = s
+			.pane(pane)
+			.and_then(|p| p.term.as_ref())
+			.expect("it runs")
+			.screen();
+		let text: String = (0..screen.rows())
+			.flat_map(|row| screen.runs(row))
+			.map(|run| run.text)
+			.collect();
+		if text.contains("got hello") {
+			break;
+		}
+		assert!(Instant::now() < deadline, "what was typed reaches the shell: {text}");
+		std::thread::sleep(Duration::from_millis(10));
+	}
+}
+
+#[cfg(unix)]
+#[test]
+fn a_shell_that_cannot_start_says_so_on_its_pane_and_a_retry_clears_it() {
+	let mut s = session();
+	s.settings.shell = String::from("/nonexistent/shell");
+	s.set_wake(Wake::Noop);
+	let pane = s.focus_id().expect("a pane");
+	let settle = |s: &mut Session, done: fn(&Pane) -> bool| {
+		let deadline = Instant::now() + std::time::Duration::from_secs(10);
+		loop {
+			s.poll();
+			if s.pane(pane).is_some_and(done) {
+				break;
+			}
+			assert!(Instant::now() < deadline, "{:?}", s.pane(pane).map(|p| &p.error));
+			std::thread::sleep(std::time::Duration::from_millis(10));
+		}
+	};
+	settle(&mut s, |p| p.error.is_some());
+	assert!(s.pane(pane).is_some_and(|p| p.term.is_none()));
+	let toasts = s.out.toasts.iter().filter(|t| t.pane == Some(pane));
+	assert_eq!(toasts.count(), 1);
+
+	s.settings.shell = String::from("/bin/sh");
+	s.retry(pane);
+	settle(&mut s, |p| p.term.as_ref().is_some_and(|t| t.child_pid().is_some()));
+	assert!(s.pane(pane).is_some_and(|p| p.error.is_none()));
+}
+
 #[test]
 fn new_blocks_skip_a_directory_another_machine_reported() {
 	let mut s = session();

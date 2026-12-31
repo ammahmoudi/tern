@@ -1590,9 +1590,10 @@ fn a_launch_does_not_restart_panes_while_redialling_its_daemon() {
 	s.set_wake(Wake::Noop);
 	for id in [pane, fresh] {
 		let p = s.pane(id).expect("pane stays in the window");
-		assert_eq!(
-			p.term.as_ref().and_then(stencil_term::Terminal::child_pid),
-			None,
+		assert!(
+			p.term
+				.as_ref()
+				.is_none_or(stencil_term::Terminal::is_remote),
 			"pane {id} must not start a child of the window during redial"
 		);
 	}
@@ -1641,13 +1642,16 @@ fn a_pane_waiting_for_a_redial_starts_here_when_asked() {
 	s.retry(pane);
 	let p = s.pane(pane).expect("the pane stays");
 	assert!(p.error.is_none());
-	assert!(
-		p.term
-			.as_ref()
-			.and_then(stencil_term::Terminal::child_pid)
-			.is_some(),
-		"it runs in the window"
-	);
+	let deadline = Instant::now() + Duration::from_secs(5);
+	while s
+		.pane(pane)
+		.and_then(|p| p.term.as_ref()?.child_pid())
+		.is_none()
+	{
+		assert!(Instant::now() < deadline, "it runs in the window");
+		thread::sleep(Duration::from_millis(5));
+		s.poll();
+	}
 }
 
 /// Hold the hello until after Lost. The old window must still be able to

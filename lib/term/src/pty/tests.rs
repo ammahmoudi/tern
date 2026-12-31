@@ -612,6 +612,81 @@ fn a_program_inherits_no_descriptor_but_its_terminal() {
 	assert!(answered && screen_text(&term).contains("READY"), "{}", screen_text(&term));
 }
 
+/// `/bin/sh -c script` starting once the returned sender drops, its process
+/// id arriving on the receiver.
+fn held_start(script: &str) -> (Terminal, flume::Sender<()>, flume::Receiver<u32>) {
+	let (hold, held) = flume::bounded::<()>(0);
+	let (tell, pid) = flume::bounded(1);
+	let dir = std::env::temp_dir();
+	let args = ["-c", script];
+	let options = SpawnOptions::new("/bin/sh", &args, &dir, 80, 24);
+	let term = Terminal::open(options, Wake::Noop, |program, wake| {
+		Starting::new(wake, move |wake| {
+			let _ = held.recv();
+			let local = program.start(wake)?;
+			tell
+				.send(local.pid().expect("a process id"))
+				.expect("the test listens");
+			Ok(local)
+		})
+		.map(Backend::Starting)
+	})
+	.expect("a terminal");
+	(term, hold, pid)
+}
+
+#[test]
+fn a_program_gets_the_size_and_input_from_before_it_ran() {
+	let (mut term, hold, _pid) = held_start("read line; echo \"got $line at $(stty size)\"; exit 3");
+	term.resize(90, 20);
+	term.resize(100, 30);
+	term.write(b"typed ");
+	assert!(!term.pump());
+	term.write(b"ahead\r");
+	assert_eq!((term.child_pid(), term.exit_status()), (None, None));
+	drop(hold);
+	assert!(
+		wait_for_text(&mut term, "got typed ahead at 30 100", Duration::from_secs(10)),
+		"{}",
+		screen_text(&term)
+	);
+	assert!(wait_until(&mut term, Duration::from_secs(10), |term| term.exit_status() == Some(3)));
+}
+
+#[test]
+fn a_program_whose_terminal_closed_before_it_ran_is_ended() {
+	let (term, hold, pid) = held_start("exec sleep 60");
+	drop(term);
+	drop(hold);
+	let pid = pid
+		.recv_timeout(Duration::from_secs(10))
+		.expect("it starts");
+	let deadline = Instant::now() + Duration::from_secs(10);
+	while stencil_os::process::alive(pid) {
+		assert!(Instant::now() < deadline, "the program outlived its terminal");
+		thread::sleep(Duration::from_millis(20));
+	}
+}
+
+#[test]
+fn a_program_that_cannot_start_in_the_background_says_why_once() {
+	let dir = std::env::temp_dir();
+	let options = SpawnOptions::new("/nonexistent/program", &[], &dir, 80, 24);
+	let mut term = Terminal::start(options, Wake::Noop).expect("a terminal");
+	let mut error = None;
+	assert!(wait_until(&mut term, Duration::from_secs(10), |term| {
+		error = term.take_start_error();
+		error.is_some()
+	}));
+	assert!(
+		matches!(&error, Some(TermError::Spawn { program, .. }) if program == "/nonexistent/program"),
+		"{error:?}"
+	);
+	term.pump();
+	assert!(term.take_start_error().is_none());
+	assert_eq!(term.exit_status(), None);
+}
+
 #[test]
 fn a_program_that_cannot_start_is_an_error() {
 	// Failing in the child, at `exec`, and before it, in the search of `PATH`.

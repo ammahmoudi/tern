@@ -15,6 +15,8 @@
 //! waits for the rest, and writes input a program has no room for yet
 //! (`port`). Windows runs programs on `ConPTY` pseudoconsoles (`windows`),
 //! whose pipes cannot be polled: a thread reads and one writes per terminal.
+//! A window starts its programs on a thread of their own (`start`), since the
+//! system may take seconds over one.
 //!
 //! A terminal may also mirror a program that runs elsewhere
 //! ([`Terminal::remote`]): its output arrives through an [`Inbox`] and its
@@ -41,6 +43,8 @@ mod port;
 mod reader;
 #[cfg(unix)]
 pub(crate) mod spawn;
+#[cfg(native)]
+mod start;
 #[cfg(all(test, unix))]
 mod tests;
 #[cfg(unix)]
@@ -69,12 +73,15 @@ use parking_lot::Mutex;
 use stencil_thread::Wake;
 use web_time::Instant;
 
-#[cfg(native)]
-use self::env::Env;
 #[cfg(unix)]
 use self::unix::Local;
 #[cfg(windows)]
 use self::windows::Local;
+#[cfg(native)]
+use self::{
+	env::Env,
+	start::{Program, Starting},
+};
 use crate::{
 	CellSize, Event, Key, KeyAction, KeyEvent, Mods, MouseButton, MouseEvent, RelayedBlob,
 	RelayedImage, Screen,
@@ -108,8 +115,8 @@ pub enum TermError {
 	/// Taking the pseudoterminal's reader or writer failed.
 	#[error("{}", stencil_i18n::tr!("pty.pseudoterminal_i_o_0", detail = .0.as_str()))]
 	Io(String),
-	/// The thread reading the output (on Unix the poller that starts it)
-	/// could not be started.
+	/// The thread starting the program or reading its output (on Unix the
+	/// poller that starts it) could not be started.
 	#[error("{}", stencil_i18n::tr!("pty.could_not_start_reading_the_output_0", detail = .0.to_string()))]
 	Thread(#[from] std::io::Error),
 }
@@ -582,6 +589,10 @@ enum Backend {
 	/// program.
 	#[cfg(native)]
 	Pty(Local),
+	/// A child still starting ([`Terminal::start`]); [`Terminal::pump`] puts
+	/// [`Backend::Pty`] in its place.
+	#[cfg(native)]
+	Starting(Starting),
 	/// A program served elsewhere.
 	Remote { link: Box<dyn Link>, inbox: Inbox },
 }
@@ -874,7 +885,34 @@ impl Terminal {
 	/// When the pseudoterminal, the program or the reader thread cannot start.
 	#[cfg(native)]
 	pub fn spawn_with(options: SpawnOptions<'_>, wake: Wake) -> Result<Self, TermError> {
-		Self::open(options, wake)
+		Self::open(options, wake, |program, wake| program.start(wake).map(Backend::Pty))
+	}
+
+	/// [`Terminal::spawn_with`] without waiting for the program, for a
+	/// window's thread: the system may take seconds to start one (a virus
+	/// scanner reads it first). The terminal takes input and sizes at once and
+	/// passes them on when the program runs, in the first [`Terminal::pump`]
+	/// after `wake`; until then it has no [`Terminal::child_pid`].
+	///
+	/// # Errors
+	/// When the thread starting the program cannot start. A program that
+	/// cannot start is told by [`Terminal::take_start_error`].
+	#[cfg(native)]
+	pub fn start(options: SpawnOptions<'_>, wake: Wake) -> Result<Self, TermError> {
+		Self::open(options, wake, |program, wake| {
+			Starting::new(wake, move |wake| program.start(wake)).map(Backend::Starting)
+		})
+	}
+
+	/// Why the program [`Terminal::start`] was to run could not start, told
+	/// once, after the [`Terminal::pump`] that learned it. Such a terminal
+	/// never has an [`Terminal::exit_status`].
+	#[cfg(native)]
+	pub const fn take_start_error(&mut self) -> Option<TermError> {
+		match &mut self.backend {
+			Backend::Starting(starting) => starting.take_error(),
+			Backend::Pty(_) | Backend::Remote { .. } => None,
+		}
 	}
 
 	/// The pseudoterminal's controlling side's file descriptor, which a
@@ -885,7 +923,7 @@ impl Terminal {
 	pub fn pty_fd(&self) -> Option<std::os::fd::RawFd> {
 		match &self.backend {
 			Backend::Pty(local) => Some(local.fd()),
-			Backend::Remote { .. } => None,
+			Backend::Starting(_) | Backend::Remote { .. } => None,
 		}
 	}
 
@@ -926,15 +964,22 @@ impl Terminal {
 		match &self.backend {
 			#[cfg(native)]
 			Backend::Pty(local) => local.out().closed(),
+			#[cfg(native)]
+			Backend::Starting(_) => false,
 			Backend::Remote { .. } => false,
 		}
 	}
 
-	/// Opens the pseudoterminal and starts the program, whose output, read
-	/// in the background, runs `wake` when it arrives or the pseudoterminal
-	/// closes, and again when an exit becomes reportable after the output ends.
+	/// Has `start` open the pseudoterminal and start the program, whose
+	/// output, read in the background, runs `wake` when it arrives or the
+	/// pseudoterminal closes, and again when an exit becomes reportable after
+	/// the output ends.
 	#[cfg(native)]
-	fn open(options: SpawnOptions<'_>, wake: Wake) -> Result<Self, TermError> {
+	fn open(
+		options: SpawnOptions<'_>,
+		wake: Wake,
+		start: impl FnOnce(Program, Wake) -> Result<Backend, TermError>,
+	) -> Result<Self, TermError> {
 		let SpawnOptions {
 			program,
 			args,
@@ -973,8 +1018,9 @@ impl Terminal {
 			},
 			None => (program, args),
 		};
-		let spawn = Spawn { program, args: &args, cwd, env: env.entries(), cols, rows };
-		let local = Local::spawn(&spawn, wake)?;
+		let program =
+			Program { name: program.to_owned(), args, cwd: cwd.to_path_buf(), env, cols, rows };
+		let backend = start(program, wake)?;
 		let mut screen = Screen::with_config(cols, rows, config);
 		#[cfg(windows)]
 		screen.set_behind_conpty();
@@ -986,7 +1032,7 @@ impl Terminal {
 			screen.set_prompt_config(crate::PromptConfig { style, ..crate::PromptConfig::default() });
 		}
 		Ok(Self {
-			backend: Backend::Pty(local),
+			backend,
 			state: parse::Lease::new(screen),
 			status: None,
 			last_mouse_cell: None,
@@ -1173,7 +1219,7 @@ impl Terminal {
 		match &self.backend {
 			Backend::Remote { link, .. } => link.sight(),
 			#[cfg(native)]
-			Backend::Pty(_) => Sight::Window,
+			Backend::Pty(_) | Backend::Starting(_) => Sight::Window,
 		}
 	}
 
@@ -1186,7 +1232,7 @@ impl Terminal {
 		match &mut self.backend {
 			Backend::Remote { link, .. } => link.tell_checkout(shown),
 			#[cfg(native)]
-			Backend::Pty(_) => false,
+			Backend::Pty(_) | Backend::Starting(_) => false,
 		}
 	}
 
@@ -1281,6 +1327,8 @@ impl Terminal {
 		match &self.backend {
 			#[cfg(native)]
 			Backend::Pty(local) => self.screen().mid_sequence() || local.out().pending(),
+			#[cfg(native)]
+			Backend::Starting(_) => false,
 			Backend::Remote { .. } => false,
 		}
 	}
@@ -1303,6 +1351,12 @@ impl Terminal {
 	/// begins in the same batch leave the frame between them frozen to draw,
 	/// so back-to-back updates still show the frames they complete.
 	fn pump_inner(&mut self, tee: Option<&mut Tee>) -> bool {
+		#[cfg(native)]
+		if let Backend::Starting(starting) = &mut self.backend
+			&& let Some(local) = starting.poll()
+		{
+			self.backend = Backend::Pty(local);
+		}
 		let mut changed = match &mut self.backend {
 			#[cfg(native)]
 			Backend::Pty(local) => {
@@ -1321,6 +1375,8 @@ impl Terminal {
 				}
 				n != 0
 			},
+			#[cfg(native)]
+			Backend::Starting(_) => false,
 			Backend::Remote { inbox, .. } => self.state.pump(inbox, tee),
 		};
 		let missing = self.state.screen_mut().take_missing_blobs();
@@ -1390,6 +1446,10 @@ impl Terminal {
 				if !out.pending() {
 					self.state.screen_mut().poll_history(out.waker());
 				}
+			},
+			#[cfg(native)]
+			Backend::Starting(starting) => {
+				self.state.screen_mut().poll_history(starting.waker());
 			},
 			Backend::Remote { .. } => {
 				if !self.state.backlogged() {
@@ -1678,6 +1738,9 @@ impl Terminal {
 				local.out().inject(CLEAR);
 				self.write(b"\x0c");
 			},
+			// It printed nothing to clear.
+			#[cfg(native)]
+			Backend::Starting(_) => self.write(b"\x0c"),
 		}
 	}
 
@@ -1754,6 +1817,8 @@ impl Terminal {
 			match &mut self.backend {
 				#[cfg(native)]
 				Backend::Pty(local) => local.resize(cols, rows, pixels.0, pixels.1),
+				#[cfg(native)]
+				Backend::Starting(starting) => starting.resize(cols, rows, pixels.0, pixels.1),
 				Backend::Remote { link, .. } => {
 					if refits {
 						link.refitted();
@@ -1854,6 +1919,8 @@ impl Terminal {
 			self.status = match &mut self.backend {
 				#[cfg(native)]
 				Backend::Pty(local) => local.try_wait(),
+				#[cfg(native)]
+				Backend::Starting(_) => None,
 				Backend::Remote { link, .. } => link.exit_status(),
 			};
 			if let Some(status) = self.status
@@ -1901,11 +1968,14 @@ impl Terminal {
 			},
 			#[cfg(windows)]
 			Backend::Pty(_) => false,
+			#[cfg(native)]
+			Backend::Starting(_) => false,
 			Backend::Remote { link, .. } => link.password_input(),
 		}
 	}
 
-	/// The program's process id (`None` for a remote terminal).
+	/// The program's process id (`None` for a remote terminal, and until a
+	/// program [`Terminal::start`] starts runs).
 	#[cfg(native)]
 	#[must_use]
 	#[cfg_attr(
@@ -1915,7 +1985,7 @@ impl Terminal {
 	pub fn child_pid(&self) -> Option<u32> {
 		match &self.backend {
 			Backend::Pty(local) => local.pid(),
-			Backend::Remote { .. } => None,
+			Backend::Starting(_) | Backend::Remote { .. } => None,
 		}
 	}
 
@@ -1947,7 +2017,7 @@ impl Terminal {
 	pub fn foreground_pgid(&self) -> Option<i32> {
 		match &self.backend {
 			Backend::Pty(local) => local.foreground(),
-			Backend::Remote { .. } => None,
+			Backend::Starting(_) | Backend::Remote { .. } => None,
 		}
 	}
 
@@ -1967,6 +2037,8 @@ impl Terminal {
 		match &mut self.backend {
 			#[cfg(native)]
 			Backend::Pty(local) => local.resize(cols, rows, pixels.0, pixels.1),
+			#[cfg(native)]
+			Backend::Starting(starting) => starting.resize(cols, rows, pixels.0, pixels.1),
 			Backend::Remote { link, .. } => {
 				if refits {
 					link.refitted();
@@ -2005,7 +2077,7 @@ impl Terminal {
 	fn termios(&self) -> Option<libc::termios> {
 		match &self.backend {
 			Backend::Pty(local) => local.termios(),
-			Backend::Remote { .. } => None,
+			Backend::Starting(_) | Backend::Remote { .. } => None,
 		}
 	}
 
@@ -2189,6 +2261,8 @@ impl Terminal {
 		match self.backend {
 			#[cfg(native)]
 			Backend::Pty(_) => self.exit_status().is_some(),
+			#[cfg(native)]
+			Backend::Starting(_) => false,
 			Backend::Remote { .. } => false,
 		}
 	}
@@ -2199,6 +2273,8 @@ impl Terminal {
 		match &mut self.backend {
 			#[cfg(native)]
 			Backend::Pty(local) => local.send(bytes),
+			#[cfg(native)]
+			Backend::Starting(starting) => starting.send(bytes),
 			Backend::Remote { link, .. } => link.write(bytes),
 		}
 	}
@@ -2210,6 +2286,9 @@ impl Terminal {
 		match &mut self.backend {
 			#[cfg(native)]
 			Backend::Pty(local) => local.send_bulk(packets),
+			// No program asked for one yet.
+			#[cfg(native)]
+			Backend::Starting(_) => drop(packets),
 			// The far end answers the program's reads itself.
 			Backend::Remote { .. } => drop(packets),
 		}

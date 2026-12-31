@@ -1912,7 +1912,8 @@ impl Session {
 
 	/// Starts pane `id`'s `program` with `args` in `cwd` on a pseudoterminal
 	/// of this process (no daemon: headless sessions, a window whose daemon
-	/// is unavailable), in its tab's sandbox when `limits` names one.
+	/// is unavailable), in its tab's sandbox when `limits` names one. The
+	/// program starts in the background; [`Self::poll`] hears when it cannot.
 	#[cfg(native)]
 	fn spawn_here(
 		&mut self,
@@ -1993,7 +1994,7 @@ impl Session {
 			resume: false,
 		};
 		let engine_wake = wake.clone();
-		let spawned = Terminal::spawn_with(options, wake);
+		let spawned = Terminal::start(options, wake);
 		let Some(pane) = self.panes.iter_mut().find(|p| p.id == id) else {
 			return;
 		};
@@ -2017,19 +2018,27 @@ impl Session {
 				pane.error = None;
 				self.sync_panes_here();
 			},
-			Err(error) => {
-				tracing::error!(id, program, error = %error, "cannot start pane program");
-				self.prompts.close(id);
-				let text = error.to_string();
-				pane.error = Some(text.clone());
-				self.out.toasts.push(Toast {
-					level: ToastLevel::Error,
-					text:  stencil_i18n::tr!("cli.session.could_not_start_the_shell").into_owned(),
-					sub:   text,
-					pane:  Some(id),
-				});
-			},
+			Err(error) => self.start_failed(id, &error),
 		}
+	}
+
+	/// Pane `id`'s program could not start here: the pane and a toast say why.
+	#[cfg(native)]
+	fn start_failed(&mut self, id: u64, error: &stencil_term::TermError) {
+		tracing::error!(id, %error, "cannot start pane program");
+		self.prompts.close(id);
+		let text = error.to_string();
+		if let Some(pane) = self.pane_mut(id) {
+			pane.term = None;
+			pane.error = Some(text.clone());
+		}
+		self.out.toasts.push(Toast {
+			level: ToastLevel::Error,
+			text:  stencil_i18n::tr!("cli.session.could_not_start_the_shell").into_owned(),
+			sub:   text,
+			pane:  Some(id),
+		});
+		self.sync_panes_here();
 	}
 
 	/// Opens a tab with one pane where [`Settings::new_tabs`] says: the
