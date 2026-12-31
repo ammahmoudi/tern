@@ -7,7 +7,7 @@
 //! an answer, so control responses explicitly report unsupported.
 
 use std::{
-	path::PathBuf,
+	path::{Path, PathBuf},
 	process::{Command, Stdio},
 	sync::Arc,
 };
@@ -85,19 +85,44 @@ fn answer(parent: &str, kind: &Kind) -> DialogResult {
 	}
 }
 
-/// The chosen save path (portal, else dialog tool), with the first filter's
-/// extension appended to a name typed without one (`None` when canceled).
+/// The chosen save path (portal, else dialog tool; `None` when canceled),
+/// completed by [`complete`].
 fn save(parent: &str, dialog: &SaveDialog) -> Option<PathBuf> {
-	let mut path = file_chooser::save(parent, dialog)
-		.unwrap_or_else(|| Tool::find().and_then(|t| t.save(dialog)))?;
-	if path.extension().is_none()
-		&& let Some(ext) = dialog
-			.filters
-			.first()
-			.and_then(|f| f.extensions.first())
-			.filter(|ext| ext.as_str() != "*")
-	{
+	complete(dialog, |dialog| {
+		file_chooser::save(parent, dialog)
+			.unwrap_or_else(|| Tool::find().and_then(|t| t.save(dialog)))
+	})
+}
+
+/// The path `pick` chooses for `dialog`, with the first filter's extension
+/// appended to a name typed without one. The desktop only asked about
+/// replacing the name as typed, so when the completed one exists `pick` runs
+/// again proposing it, and asks about that file.
+fn complete(
+	dialog: &SaveDialog,
+	mut pick: impl FnMut(&SaveDialog) -> Option<PathBuf>,
+) -> Option<PathBuf> {
+	let mut path = pick(dialog)?;
+	let ext = dialog
+		.filters
+		.first()
+		.and_then(|f| f.extensions.first())
+		.filter(|ext| ext.as_str() != "*");
+	let Some(ext) = ext else {
+		return Some(path);
+	};
+	while path.extension().is_none() {
 		path.set_extension(ext);
+		if !path.exists() {
+			break;
+		}
+		path = pick(&SaveDialog {
+			directory: path.parent().map(Path::to_path_buf),
+			name: path
+				.file_name()
+				.map(|name| name.to_string_lossy().into_owned()),
+			..dialog.clone()
+		})?;
 	}
 	Some(path)
 }
@@ -433,6 +458,32 @@ mod tests {
 		let any = FileFilter { name: "All".into(), extensions: vec!["*".into()] };
 		assert_eq!(zenity_filter(&images), "Images | *.png *.jpg");
 		assert_eq!(kdialog_filters(&[images, any]), "Images (*.png *.jpg)|All (*)");
+	}
+
+	#[test]
+	fn completing_a_name_asks_again_before_replacing_a_file() {
+		let dir = tempfile::tempdir().expect("a temp dir");
+		let at = |name: &str| dir.path().join(name);
+		std::fs::write(at("main.rs"), "kept").expect("a written file");
+		let dialog = SaveDialog {
+			filters: vec![FileFilter { name: "Rust".into(), extensions: vec!["rs".into()] }],
+			..SaveDialog::default()
+		};
+		let run = |answers: &[Option<&str>]| {
+			let mut answers = answers.iter();
+			let mut proposed = Vec::new();
+			let path = complete(&dialog, |dialog| {
+				proposed.push(dialog.name.clone());
+				answers.next().expect("no further question").map(at)
+			});
+			assert!(answers.next().is_none(), "every answer was asked for");
+			(path, proposed)
+		};
+		assert_eq!(run(&[Some("new")]), (Some(at("new.rs")), vec![None]));
+		assert_eq!(run(&[Some("main.py")]), (Some(at("main.py")), vec![None]));
+		let again = vec![None, Some(String::from("main.rs"))];
+		assert_eq!(run(&[Some("main"), Some("main.rs")]), (Some(at("main.rs")), again.clone()));
+		assert_eq!(run(&[Some("main"), None]), (None, again));
 	}
 
 	#[test]
