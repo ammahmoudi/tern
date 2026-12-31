@@ -365,7 +365,8 @@ fn fingerprint(files: &[(PathBuf, Option<String>)]) -> Vec<(PathBuf, Option<u64>
 /// Language aliases: (names and extensions, syntax name), checked before the
 /// grammars' own names and extensions: kit's pick where grammars claim the
 /// same extension (`fs`, `asm`) and the code-block names of grammars named
-/// otherwise (`fsharp`, `gdscript`).
+/// otherwise (`fsharp`, `gdscript`). A language's first alias is the
+/// [`extension`] its files are saved with.
 const LANG_ALIASES: &[(&[&str], &str)] = &[
 	(&["ts", "mts", "cts", "typescript"], "TypeScript"),
 	(&["tsx"], "TypeScriptReact"),
@@ -488,6 +489,24 @@ pub fn lookup(lang: &str) -> Option<Lang> {
 /// [`lookup`] in `set`.
 pub fn lookup_in(set: &Arc<Grammars>, lang: &str) -> Option<Lang> {
 	find_syntax(&set.set, lang).map(|syntax| Lang::of(set, syntax))
+}
+
+/// The extension, without its dot, that files in `lang` (as [`lookup`] takes
+/// it) are saved with: `rs` for `rust`. `None` for an unknown language or a
+/// grammar that lists no extension.
+pub fn extension(lang: &str) -> Option<String> {
+	extension_in(&current(), lang)
+}
+
+/// [`extension`] in `set`.
+fn extension_in(set: &Grammars, lang: &str) -> Option<String> {
+	let syntax = find_syntax(&set.set, lang)?;
+	LANG_ALIASES
+		.iter()
+		.find(|(_, target)| *target == syntax.name)
+		.and_then(|(aliases, _)| aliases.first())
+		.map(|&ext| ext.to_owned())
+		.or_else(|| syntax.file_extensions.first().cloned())
 }
 
 /// The languages of the user's grammars ([`user_syntaxes`]) in the current
@@ -1074,6 +1093,23 @@ mod tests {
 		assert!(wrong.is_empty(), "aliases missing their target (alias, target, found): {wrong:?}");
 	}
 
+	/// A file saved with its language's extension opens in that language.
+	#[test]
+	fn saved_extensions_reopen_in_their_language() {
+		for lang in crate::editor_languages() {
+			let ext = extension(&lang);
+			if lang.is_empty() {
+				assert_eq!(ext, None);
+				continue;
+			}
+			let ext = ext.unwrap_or_else(|| panic!("no extension for {lang}"));
+			assert_eq!(language(&format!("untitled.{ext}")), lookup(&lang), "{lang}: .{ext}");
+		}
+		for (lang, ext) in [("rust", "rs"), ("python", "py"), ("bash", "sh"), ("markdown", "md")] {
+			assert_eq!(extension(lang).as_deref(), Some(ext));
+		}
+	}
+
 	/// Code inside a Python f-string's `{…}` painted as string: the grammar
 	/// clears `string` there but keeps `meta.string` around the whole literal,
 	/// which counted as string.
@@ -1300,6 +1336,7 @@ contexts:
 		write("f.sublime-syntax", widget_grammar("Twice", "two", "keyword.f"));
 		let grammars = build(&read_grammar_files(&[dir.path().to_path_buf()]), 0);
 		assert_eq!(user_languages_in(&grammars), ["systemd", "caddyfile", "one", "twice"]);
+		assert_eq!(extension_in(&grammars, "systemd").as_deref(), Some("service"));
 		assert!(user_languages_in(&build(&[], 0)).is_empty(), "built-in grammars are not listed");
 	}
 

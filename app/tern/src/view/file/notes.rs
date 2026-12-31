@@ -48,26 +48,37 @@ pub fn new_scratch(app: &mut Tern) {
 	}
 }
 
-/// Asks where to save an untitled editor on its host. The hub's confirmation
-/// retargets the block only after the actual write.
+/// Asks where to save an untitled editor on its host, proposing the chosen
+/// syntax's extension and adding it to a name typed without one. The hub's
+/// confirmation retargets the block only after the actual write.
 pub(super) fn save_scratch_as(app: &mut Tern, id: u64) {
 	use crate::view::pathask::{self, PathAsk, PathKind};
 	let Some(pane) = app.session.pane(id) else {
 		return;
 	};
-	let Some(from) = pane.file().map(|b| b.file.clone()) else {
+	let Some(block) = pane.file() else {
 		return;
 	};
+	let from = block.file.clone();
+	let exts: Vec<String> = block
+		.syntax
+		.as_deref()
+		.and_then(stencil_highlight::extension)
+		.into_iter()
+		.collect();
+	let mut name = stencil_i18n::tr!("files_carly.file_notes.untitled_editor").into_owned();
+	if let Some(ext) = exts.first() {
+		name.push('.');
+		name.push_str(ext);
+	}
 	let ask = PathAsk {
 		host:    from.host,
 		dir:     Some(pane.dir.path.clone()),
 		title:   stencil_i18n::tr!("files_carly.file_editor_host.save_as").into_owned(),
-		kind:    PathKind::Save {
-			name: stencil_i18n::tr!("files_carly.file_notes.untitled_editor").into_owned(),
-			exts: Vec::new(),
-		},
+		// All files too: the syntax proposes a type, it doesn't require it.
+		filters: pathask::filters(&exts, true),
+		kind:    PathKind::Save { name, exts },
 		button:  Some(stencil_i18n::tr!("files_carly.file_editor_host.save").into_owned()),
-		filters: Vec::new(),
 	};
 	pathask::ask(app, ask, move |app, path| {
 		if let Some(path) = path

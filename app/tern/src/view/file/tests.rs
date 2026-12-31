@@ -2246,8 +2246,30 @@ fn untitled_editor_keeps_its_text_until_save_as_succeeds() {
 	until(&mut app, "untitled editor", |app| loaded(app, h));
 	let source = "print('saved')\n";
 	replace_document(&mut app, h, source);
+
+	// The dialog proposes the chosen syntax's extension, and any other.
+	let proposed = |app: &mut Tern| {
+		Command::Save.run(app);
+		let spec = app.system.json()["dialogs"][0].clone();
+		let [dialog] = app.system.dialogs().collect::<Vec<_>>()[..] else {
+			panic!("one save dialog");
+		};
+		stencil_window::system::answer_dialog(app, dialog, DialogResult::Save(None));
+		let types: Vec<_> = spec["filters"]
+			.as_array()
+			.unwrap()
+			.iter()
+			.map(|filter| filter["extensions"][0].as_str().unwrap().to_owned())
+			.collect();
+		(spec["name"].as_str().unwrap().to_owned(), types)
+	};
+	assert_eq!(proposed(&mut app), (String::from("Untitled editor"), Vec::new()));
 	app.session.set_scratch_syntax(&file, Some("rust"));
 	app.render();
+	assert_eq!(
+		proposed(&mut app),
+		(String::from("Untitled editor.rs"), vec![String::from("rs"), String::from("*")])
+	);
 
 	let respond = |app: &mut Tern, path| {
 		Command::Save.run(app);

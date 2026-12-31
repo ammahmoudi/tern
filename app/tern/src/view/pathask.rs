@@ -120,7 +120,7 @@ pub fn ask(app: &mut Tern, ask: PathAsk, reply: impl FnOnce(&mut Tern, Option<Fi
 
 /// The dialog's file types for `exts` (none for any file), with `all` an
 /// All files choice after them.
-fn filters(exts: &[String], all: bool) -> Vec<FileFilter> {
+pub(super) fn filters(exts: &[String], all: bool) -> Vec<FileFilter> {
 	if exts.is_empty() {
 		return Vec::new();
 	}
