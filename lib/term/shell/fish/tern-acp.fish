@@ -3,7 +3,8 @@
 # Enter so aliases (which are functions in fish), `command <cli>`, leading
 # `VAR=val` / `env` prefixes, simple wrapper functions and absolute paths open
 # in Tern's ACP chat instead of bypassing the wrapper functions in
-# kitty-shell-integration.fish. Sourced when `TERN_ACP` is set.
+# kitty-shell-integration.fish. A CLI that is not on PATH is left to fish.
+# Sourced when `TERN_ACP` is set.
 #
 # When `tern-ask.fish` is also loaded, `__tern_ask_enter` / `__tern_ask_run`
 # delegate non-`?` lines to `__tern_acp_enter` / `__tern_acp_run`; otherwise
@@ -232,7 +233,7 @@ function __tern_acp_resolve --description "Resolves a command line into __tern_a
 		break
 	end
 
-	test -n "$cli"; or return 1
+	test -n "$cli"; and command -q -- $cli; or return 1
 	if test $rewrote -eq 0; and functions -q -- $cli
 		set --local def (functions --no-details -- $cli)
 		if test (count $def) -eq 3; and test (string trim -- $def[2]) = "__ksi_acp $cli \$argv"
