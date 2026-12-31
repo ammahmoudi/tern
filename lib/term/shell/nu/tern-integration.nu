@@ -12,7 +12,8 @@
 #   OSC 133;A          the prompt is starting
 #   OSC 133;B          the prompt has been printed
 #   OSC 133;C          a command is starting; its output follows, with the
-#                      command line
+#                      command line, and what it runs when the command is
+#                      written `^name`
 #   OSC 133;D;<status> a command finished with <status>
 #   OSC 7              the working directory, as a file:// URL; a drive path is
 #                      file://host/C:/dir
@@ -260,7 +261,8 @@ do --env {
 			}
 		}
 		if ($w | is-empty) { return [] }
-		let prog = ($w.0 | split row "/" | last)
+		# `^"git"` is quoted, whole or after its directories.
+		let prog = ($w.0 | split row "/" | last | str trim -c '"' | str trim -c "'")
 		$w = ($w | skip 1)
 		let found = match $prog {
 			"git" => {
@@ -474,6 +476,15 @@ do --env {
 	# around it as around a command line: it is not one.
 	let ask_command = "do $env.__tern.ask"
 
+	# Command line `line` without the caret that has nu run an external command
+	# (`^ls`, `LANG=C ^ls`): the program's name is what lenses and hints know.
+	let uncaret = {|line|
+		$line | str replace -r r#'^(\s*(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s"'])*\s+)*)\^'# '$1'
+	}
+
+	# `text` as one shell word, for `cmdline=`.
+	let quoted = {|text| "'" + ($text | str replace -a "'" "'\\''") + "'" }
+
 	# Last of the hooks before a command line runs, right before its output.
 	let execute = {||
 		let line = (commandline)
@@ -484,11 +495,19 @@ do --env {
 		if ($line =~ '^#[^\n]*\n') { return }
 		$env.__tern.ran = true
 		$env.__tern.last = $line
+		let runs = (do $uncaret $line)
 		if $marks {
-			do $emit $"\e]133;C;cmdline_url=($line | url encode --all)\a"
+			# Only `cmdline=` carries both lines, as they are: one with control
+			# characters (a newline) would break the mark.
+			let lines = if $runs != $line and $line !~ '[[:cntrl:]]' {
+				$"cmdline=(do $quoted $line);cmdline_expanded=(do $quoted $runs)"
+			} else {
+				$"cmdline_url=($line | url encode --all)"
+			}
+			do $emit $"\e]133;C;($lines)\a"
 		}
 		mut hinted = []
-		for hint in (do $hints $line) {
+		for hint in (do $hints $runs) {
 			let set = $hint.name in $env
 			let value = if $set { $env | get $hint.name } else { null }
 			$hinted = ($hinted | append {name: $hint.name, set: $set, value: $value})
