@@ -13,6 +13,7 @@ mod bundle;
 mod cancel_add_host;
 mod cli;
 mod cloud;
+mod complete_focus;
 mod cross_session;
 mod daemon;
 mod disconnect_host;

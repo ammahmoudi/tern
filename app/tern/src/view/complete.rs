@@ -36,7 +36,7 @@
 //! starts or finishes, or its widget stops waiting, `cmp;end`), the pane's
 //! program ends or the pane closes, or a new request replaces it; it
 //! dismisses (replying, so the shell unblocks) when focus leaves the pane or
-//! the window.
+//! the window, or goes to another surface (Settings, the palette).
 //!
 //! A shell sends at most 2000 candidates (`more` when it had others). The
 //! filter then asks its widget, when it can (`finds`), for all those it
@@ -294,8 +294,16 @@ pub const fn is_settled(app: &Tern) -> bool {
 	matches!(&app.complete.open, Some(o) if !o.finding)
 }
 
+/// Whether something else in the window took the keyboard from the open
+/// popover's filter, as Settings and the palette do when they open.
+fn unfocused(app: &Tern) -> bool {
+	let (ui, root) = (&app.ui, app.complete.root);
+	ui.focused()
+		.is_some_and(|focus| !ui.inclusive_ancestors(focus).any(|a| a == root))
+}
+
 /// Applies the session's completion traffic, then closes a popover whose
-/// pane is gone or ended and dismisses one whose pane lost focus.
+/// pane is gone or ended and dismisses one whose pane or filter lost focus.
 pub fn sync(app: &mut Tern) {
 	let _span = tracing::trace_span!("completion_sync").entered();
 	for event in app.session.out.take_completions() {
@@ -324,7 +332,7 @@ pub fn sync(app: &mut Tern) {
 	};
 	if app.session.pane(pane).is_none_or(|p| p.term.is_none()) {
 		close(app);
-	} else if app.session.focus_id() != Some(pane) || !app.session.window_focused {
+	} else if app.session.focus_id() != Some(pane) || !app.session.window_focused || unfocused(app) {
 		dismiss(app);
 	}
 }
@@ -530,8 +538,9 @@ fn unlift(ui: &mut Document, stage: &super::stage::Stage, pane: u64) {
 	}
 }
 
-/// Hides the popover without replying; focus returns to the pane. The
-/// phone sheet sinks into the key row first ([`SINK_MS`]).
+/// Hides the popover without replying; focus returns to the pane unless
+/// another surface has it. The phone sheet sinks into the key row first
+/// ([`SINK_MS`]).
 fn close(app: &mut Tern) {
 	if app.complete.open.take().is_none() {
 		return;
@@ -549,8 +558,10 @@ fn close(app: &mut Tern) {
 	} else {
 		hide(app);
 	}
-	app.ui.blur();
-	super::stage::focus_grid(app);
+	if !unfocused(app) {
+		app.ui.blur();
+		super::stage::focus_grid(app);
+	}
 }
 
 /// Releases this request's rows; the next request reuses the controller.
