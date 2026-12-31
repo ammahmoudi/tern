@@ -162,11 +162,10 @@
 	/* a section's title: the comment above its rules */
 	.ed-dr-sec {
 		display: flex;
-		align-items: center;
+		align-items: baseline;
 		gap: 7px;
-		height: 28px;
 		margin-top: 6px;
-		padding-left: 52px;
+		padding: 6px 0 6px 52px;
 		font-weight: 550;
 		color: var(--t2);
 		&:first-child {
@@ -175,6 +174,9 @@
 		.m {
 			font-weight: 400;
 			color: var(--t3);
+		}
+		.t {
+			overflow-wrap: anywhere;
 		}
 		.ed-dr-in {
 			font-family: var(--sans);
