@@ -32,6 +32,12 @@
 //! is a window-px variable (`--tn-bar`, layouts.css) rather than a mirror in
 //! code.
 //!
+//! The phone shell's chrome (its top bar, drawer, sheets, menus and Settings)
+//! is drawn at `--ph-zoom` instead ([`phone_factor`]): the interface's size
+//! only once it is set apart, bounded to what a narrow screen holds. A pinch
+//! and the text stepper then size the terminal alone, so the bars a thumb
+//! reaches for never move under it.
+//!
 //! Two fingers on a touch screen (a trackpad pinch too) scale the grid's font
 //! from its size when the pinch began, in whole pixels within `FONT_RANGE`,
 //! the interface's by as many pixels (as ⌘+ ⌘− do), saved as the settings.
@@ -58,6 +64,13 @@ pub const PAGE_STEPS: f32 = 20.0;
 // `--tn-zoom`: one design size, or a surface outsizes the block beside it.
 const _: () = assert!(tern_surface::view::DESIGN_FONT == DEFAULT_FONT as f32);
 
+/// The most the phone's chrome grows: past it a drawer's or a sheet's rows
+/// hold too few words.
+const PHONE_MAX: f32 = 1.25;
+/// The narrowest the phone's chrome lays out (its own px): a narrower screen
+/// grows it by less.
+const PHONE_WIDTH: f32 = 288.0;
+
 /// A pinch in progress: the font or page zoom it started from and the scale so
 /// far.
 #[derive(Clone, Copy, Debug, Default)]
@@ -69,13 +82,50 @@ pub struct Zoom {
 	page:  Option<(u64, f32, f32)>,
 }
 
-/// Interface zoom scale provided on the document root for [`Zoom`].
+/// Interface zoom scales provided on the document root for [`Zoom`].
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct UiZoom(pub f32);
+pub(super) struct UiZoom {
+	/// `--tn-zoom`: [`factor`].
+	window: f32,
+	/// `--ph-zoom`: [`phone_factor`].
+	phone:  f32,
+}
+
+impl UiZoom {
+	/// The scales `app`'s settings ask for in its window.
+	pub(super) fn of(app: &Tern) -> Self {
+		Self { window: factor(app), phone: phone_factor(app) }
+	}
+}
+
+impl Default for UiZoom {
+	fn default() -> Self {
+		Self { window: 1.0, phone: 1.0 }
+	}
+}
 
 /// `--tn-zoom`: the interface's font size over [`DEFAULT_FONT`].
 pub fn factor(app: &Tern) -> f32 {
 	f32::from(app.session.settings.ui_size()) / f32::from(DEFAULT_FONT)
+}
+
+/// `--ph-zoom`: how much larger than drawn the phone shell's chrome is.
+///
+/// Only an interface size set apart from the terminal's (Settings ›
+/// Appearance › UI font) grows it, never a pinch. It keeps its drawn size
+/// under [`DEFAULT_FONT`], so its controls stay a finger's, and stops at
+/// [`PHONE_MAX`] or where [`PHONE_WIDTH`] no longer fits the window.
+pub fn phone_factor(app: &Tern) -> f32 {
+	match app.session.settings.ui_font_size {
+		Some(px) if super::phone::on(app) => phone_scale(px, app.ui.viewport.w),
+		_ => 1.0,
+	}
+}
+
+/// [`phone_factor`] of interface size `px` in a window `width` wide.
+fn phone_scale(px: u16, width: f32) -> f32 {
+	let most = (width / PHONE_WIDTH).clamp(1.0, PHONE_MAX);
+	(f32::from(px) / f32::from(DEFAULT_FONT)).clamp(1.0, most)
 }
 
 pub(in crate::view) fn install(app: &mut Tern) {
@@ -97,9 +147,13 @@ impl RetainedComponent for Zoom {
 	fn render(doc: &mut Document, html: NodeId, _state: &mut ()) {
 		// Blocks fitting their chrome to their width measure in zoomed CSS px.
 		// A new scale changes that measurement even at the same window width.
-		let zoom = doc.use_context::<UiZoom>(html).map_or(1.0, |z| z.0);
+		let zoom = doc
+			.use_context::<UiZoom>(html)
+			.map_or_else(UiZoom::default, |z| *z);
 		doc.memo::<Self, _>(html, zoom, |doc, root| {
-			doc.style(root).var("--tn-zoom", zoom);
+			doc.style(root)
+				.var("--tn-zoom", zoom.window)
+				.var("--ph-zoom", zoom.phone);
 			doc.renotify_sizes();
 		});
 	}
@@ -138,10 +192,28 @@ pub fn step_font(app: &mut Tern, by: Option<i16>) {
 		let px = by.map_or(DEFAULT_FONT, |step| s.files.font_size.saturating_add_signed(step));
 		app.session.set_editor_font(px);
 	} else if let Some(step) = by {
-		app.session
-			.zoom_font(s.font_size.saturating_add_signed(step));
+		let px = s.font_size.saturating_add_signed(step);
+		zoom_text(app, px);
+	} else if terminal_alone(app) {
+		app.session.set_font(DEFAULT_FONT);
 	} else {
 		app.session.reset_font();
+	}
+}
+
+/// Whether zooming the text leaves the interface: on the phone, once its size
+/// is set apart.
+fn terminal_alone(app: &Tern) -> bool {
+	super::phone::on(app) && app.session.settings.ui_font_size.is_some()
+}
+
+/// Zooms the text to terminal size `px`, the interface by as much unless it
+/// stays ([`terminal_alone`]).
+fn zoom_text(app: &mut Tern, px: u16) {
+	if terminal_alone(app) {
+		app.session.set_font(px);
+	} else {
+		app.session.zoom_font(px);
 	}
 }
 
@@ -162,7 +234,7 @@ pub fn mount(app: &mut Tern) {
 }
 
 /// One pinch step: the font follows the pinch's total scale, the
-/// interface's by as much.
+/// interface's by as much ([`zoom_text`]).
 fn magnify(app: &mut Tern, phase: ScrollPhase, ev_scale: f32) {
 	if !app.session.settings.pinch_zoom {
 		app.zoom.pinch = None;
@@ -183,7 +255,7 @@ fn magnify(app: &mut Tern, phase: ScrollPhase, ev_scale: f32) {
 	app.zoom.pinch = Some((font, scale));
 	let px = sized(font, scale);
 	if px != app.session.settings.font_size {
-		app.session.zoom_font(px);
+		zoom_text(app, px);
 		app.render();
 	}
 }
@@ -252,6 +324,17 @@ mod tests {
 		assert_eq!(sized(14, 1.02), 14);
 		assert_eq!(sized(14, 0.01), min);
 		assert_eq!(sized(14, 100.0), max);
+	}
+
+	#[test]
+	fn the_phone_chrome_grows_within_what_its_screen_holds() {
+		let (min, max) = stencil_termview::FONT_RANGE;
+		assert_eq!(phone_scale(DEFAULT_FONT, 390.0), 1.0);
+		assert_eq!(phone_scale(min, 390.0), 1.0, "never under a finger's targets");
+		assert!(phone_scale(14, 390.0) > 1.0, "one step shows");
+		assert_eq!(phone_scale(max, 390.0), PHONE_MAX);
+		assert_eq!(phone_scale(max, 320.0), 320.0 / PHONE_WIDTH, "a small phone's rows still fit");
+		assert_eq!(phone_scale(max, 240.0), 1.0, "never shrinks to fit");
 	}
 
 	#[test]

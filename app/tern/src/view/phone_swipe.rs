@@ -175,7 +175,7 @@ fn row_of(doc: &Document, wrap: NodeId) -> Option<NodeId> {
 		.find(|&c| doc.has_class(c, "ph-sw-row"))
 }
 
-/// How wide `wrap`'s actions are (px).
+/// How wide `wrap`'s actions are (their own px).
 fn reach(app: &mut Tern, wrap: NodeId) -> f32 {
 	let acts = app
 		.ui
@@ -183,7 +183,7 @@ fn reach(app: &mut Tern, wrap: NodeId) -> f32 {
 		.iter()
 		.copied()
 		.find(|&c| app.ui.has_class(c, "ph-sw-acts"));
-	acts.map_or(0.0, |a| app.ui.rect(a).raw().w)
+	acts.map_or(0.0, |a| app.ui.local_rect(a).raw().w)
 }
 
 /// A press on a row: may become a swipe; another row left open closes.
@@ -276,8 +276,9 @@ fn swipe_moved(app: &mut Tern, wrap: NodeId, x: f32, y: f32, time: f64, won: boo
 		return;
 	}
 	let reach = reach(app, p.wrap);
-	let width = app.ui.rect(p.wrap).raw().w.max(1.0);
-	let raw = (p.from + d.x).min(0.0);
+	let zoom = app.ui.zoom_of(p.row);
+	let width = app.ui.local_rect(p.wrap).raw().w.max(1.0);
+	let raw = (p.from + zoom.local(d.x)).min(0.0);
 	// Past its actions the row moves on more slowly (rubber band).
 	p.at = if raw < -reach {
 		-reach + (raw + reach) * RUBBER

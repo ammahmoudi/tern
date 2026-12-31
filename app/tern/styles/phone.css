@@ -9,8 +9,11 @@
    The window runs under the home indicator (--tn-home, layouts.css): a
    terminal stops above it, a chat's folded composer floats clear of it.
 
-   Phone chrome keeps its size whatever the font size: a pinch grows the
-   terminal's text, not the bars a thumb reaches for. While the software
+   Phone chrome keeps its size whatever the terminal's: a pinch grows the
+   terminal's text, not the bars a thumb reaches for. An interface size set
+   apart (Settings › Appearance › UI font) grows its words and rows by
+   --ph-zoom (1 to 1.25, view/zoom.rs), which the content carries: the
+   window, the drawer and the sheets move in window px. While the software
    keyboard is up (the window short of 520px) the top bar slims, so the
    terminal keeps its rows. */
 
@@ -108,6 +111,7 @@
 	   is down to its least, so the bar's end stays on a narrow screen */
 		.ph-back {
 			-stencil-hold: var(--tp-hold);
+			zoom: var(--ph-zoom, 1);
 			flex: 0 1 auto;
 			display: inline-flex;
 			flex-wrap: wrap;
@@ -153,6 +157,7 @@
 		#tn-ph-pop {
 			display: flex;
 			position: fixed;
+			zoom: var(--ph-zoom, 1);
 			/* under the pane, over the window card's fill */
 			z-index: -1;
 			top: calc(50% - 18px);
@@ -194,9 +199,11 @@
 	   and + on a 390pt screen */
 		.ph-head {
 			-stencil-hold: var(--tp-hold-wide);
-			/* from its least, not its text: only then does Back give way */
-			flex: 1000 1 120px;
-			min-width: 120px;
+			zoom: var(--ph-zoom, 1);
+			/* from its least (window px, beside the bar's fixed tools), not its
+		   text: only then does Back give way */
+			flex: 1000 1 calc(120px / var(--ph-zoom, 1));
+			min-width: calc(120px / var(--ph-zoom, 1));
 			min-height: 44px;
 			display: flex;
 			flex-direction: column;
@@ -396,6 +403,9 @@
 		   (phone.rs); it keeps its box, so opening slides it from there */
 			&[hidden] {
 				visibility: hidden;
+			}
+			> * {
+				zoom: var(--ph-zoom, 1);
 			}
 		}
 		#tn-drawer.tn-dw {
@@ -631,7 +641,7 @@
 			--dw-heading: 44px;
 			scroll-padding-top: var(--dw-heading);
 			/* the list runs under the home indicator, its end scrolling clear */
-			padding: 8px 0 calc(var(--tn-home) + 12px);
+			padding: 8px 0 calc(var(--tn-home) / var(--ph-zoom, 1) + 12px);
 			overflow-y: auto;
 			scrollbar-width: none;
 			&[hidden] {
@@ -1090,7 +1100,7 @@
 			min-height: 0;
 			overflow-y: auto;
 			scrollbar-width: none;
-			padding: 8px 0 calc(var(--tn-home) + 12px);
+			padding: 8px 0 calc(var(--tn-home) / var(--ph-zoom, 1) + 12px);
 			&[hidden] {
 				display: none;
 			}
@@ -1106,7 +1116,8 @@
 		.dw-scope {
 			flex: 1;
 			height: 32px;
-			padding: 0 12px;
+			/* grown words take their room from the plates: the drawer is no wider */
+			padding: 0 calc(12px - 16px * (var(--ph-zoom, 1) - 1));
 			border-radius: 6px;
 			font-size: 14px;
 			color: var(--t2);
@@ -1535,13 +1546,16 @@
 			&.on {
 				animation: phSheetIn 0.38s var(--out);
 			}
+			> * {
+				zoom: var(--ph-zoom, 1);
+			}
 		}
 		.hp-top {
 			flex: none;
 			display: flex;
 			justify-content: flex-end;
 			align-items: center;
-			height: calc(var(--ph-top) - var(--tn-top, 0px));
+			height: calc((var(--ph-top) - var(--tn-top, 0px)) / var(--ph-zoom, 1));
 			padding: 0 6px;
 		}
 		.hp-gear {
@@ -1559,7 +1573,7 @@
 			min-height: 0;
 			overflow-y: auto;
 			scrollbar-width: none;
-			padding-bottom: calc(var(--tn-home) + 24px);
+			padding-bottom: calc(var(--tn-home) / var(--ph-zoom, 1) + 24px);
 			.ps-section {
 				margin: 22px 28px 8px;
 				font: 500 13px/16px var(--sans);

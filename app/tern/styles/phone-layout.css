@@ -7,11 +7,11 @@
 		/* the top bar; the drawer's width, as far as the window slides aside */
 		/* the bar, and the status bar over it once the window runs to the
 	   screen's top (--tn-top, iOS) */
-		--ph-top: calc(52px + var(--tn-top, 0px));
+		--ph-top: calc(52px * var(--ph-zoom, 1) + var(--tn-top, 0px));
 		/* Shared between the settings, Hosts and sheet roots. */
 		--ps-card-in: 12px;
 		--ps-foot-pad: max(12px, var(--ph-bar-inset));
-		--ph-dw: min(320px, 84vw);
+		--ph-dw: min(calc(320px * var(--ph-zoom, 1)), 84vw);
 		/* a chat's folded composer, a 48px pill, keeps the screen's corner
 	   radius less its own off the window's sides and foot (about 62pt on an
 	   Air or a Pro, so 38px), its ends concentric with the screen's corners;
@@ -387,16 +387,19 @@
 			/* The full-screen stack replaces the shell, unlike the desktop glass sheet. */
 			background: var(--bg-2);
 			box-shadow: none;
+			> * {
+				zoom: var(--ph-zoom, 1);
+			}
 			&.on {
 				animation: phSheetIn 0.38s var(--out);
 			}
 		}
 
-		/* ---------- menus and the rename field: chrome, so they keep their
-	   size as the bars do; zoomed with a pinched font they outgrow the
-	   screen (the tab menu's swatches and sliders past its right edge) */
+		/* ---------- menus and the rename field: chrome, so they size as the
+	   bars do; zoomed with a pinched font they outgrow the screen (the tab
+	   menu's swatches and sliders past its right edge) */
 		body > .pop:is([role='menu'], .tn-rename) {
-			zoom: 1;
+			zoom: var(--ph-zoom, 1);
 		}
 		body > .pop.tn-rename {
 			width: calc(100vw - 16px);
@@ -429,9 +432,10 @@
 			right: 0;
 			bottom: 0;
 			width: auto;
-			zoom: 1;
+			zoom: var(--ph-zoom, 1);
 			transform: none;
-			margin: 0 var(--ph-sheet-inset) var(--ph-sheet-inset);
+			margin: 0 calc(var(--ph-sheet-inset) / var(--ph-zoom, 1))
+				calc(var(--ph-sheet-inset) / var(--ph-zoom, 1));
 			border-radius: var(--ph-sheet-r);
 			background: var(--modal-fill);
 			backdrop-filter: var(--modal-filter);
@@ -567,7 +571,8 @@
 	   top bar; the screen's foot is a chat's composer's, which a toast there
 	   covered */
 		body > .toast {
-			top: calc(var(--ph-top) + 8px);
+			zoom: var(--ph-zoom, 1);
+			top: calc(var(--ph-top) / var(--ph-zoom, 1) + 8px);
 			bottom: auto;
 			&:not(.swap, .closing) {
 				animation-name: phToastIn;
@@ -575,7 +580,6 @@
 			/* Peek and program actions share one compact, content-sized row. Only a
 		   second line of detail needs a second grid track. */
 			&:has(> .toast-act):not(.ps-undo) {
-				zoom: 1;
 				display: grid;
 				grid-template-columns: auto minmax(0, 1fr) auto;
 				align-items: center;
@@ -658,7 +662,7 @@
 	/* the keyboard is up: the terminal keeps the rows */
 	@media (max-height: 520px) {
 		:scope {
-			--ph-top: calc(44px + var(--tn-top, 0px));
+			--ph-top: calc(44px * var(--ph-zoom, 1) + var(--tn-top, 0px));
 			.ph-sub {
 				display: none;
 			}

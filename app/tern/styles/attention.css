@@ -76,7 +76,7 @@
 			/* room for "reconnecting · 59s" under a short title */
 			.ph-head {
 				/* the rest is Back's glyph and the bar's three tools */
-				min-width: min(136px, calc(100% - 190px));
+				min-width: min(136px, calc(100% - 190px / var(--ph-zoom, 1)));
 			}
 			.ph-head .ph-sub,
 			.ph-head.quiet .ph-sub {
@@ -126,7 +126,8 @@
 		.lk-pill {
 			position: absolute;
 			z-index: 29;
-			top: calc(var(--ph-top) + 8px);
+			zoom: var(--ph-zoom, 1);
+			top: calc(var(--ph-top) / var(--ph-zoom, 1) + 8px);
 			left: 12px;
 			right: 12px;
 			display: flex;
@@ -957,7 +958,7 @@
 		}
 		/* Carly's page: her answer fills the sheet over her pill */
 		.at-sheet.at-carly-page .ps-foot {
-			top: 78px;
+			top: calc(18px + 60px * var(--ph-zoom, 1));
 			align-items: stretch;
 		}
 		.at-sheet.at-carly-page #carly.tn-carly.at-in {

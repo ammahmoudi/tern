@@ -7,7 +7,8 @@
 		/* ---------- the frame: the picture under corner brackets, the pill at its foot */
 		.tn-pp-view {
 			position: relative;
-			height: 330px;
+			/* the picture keeps its size, so the host's key stays above the foot */
+			height: calc(330px / var(--ph-zoom, 1));
 			margin: 4px 12px 0;
 			overflow: hidden;
 			border-radius: 26px;
@@ -28,11 +29,11 @@
 	   while the camera looks; a code read turns them green and draws them in. */
 		.tn-pp-aim {
 			position: absolute;
-			top: 44px;
+			top: calc(44px / var(--ph-zoom, 1));
 			left: 50%;
-			width: 200px;
-			height: 200px;
-			margin-left: -100px;
+			width: calc(200px / var(--ph-zoom, 1));
+			height: calc(200px / var(--ph-zoom, 1));
+			margin-left: calc(-100px / var(--ph-zoom, 1));
 			border-radius: 22px;
 			border: 4px solid var(--glass-t1);
 			mask:

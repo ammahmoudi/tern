@@ -100,8 +100,9 @@ fn edge_move(doc: &mut Document, prefs: kit::Prefs, ev: &mut Event) {
 	let crossed = past && !edge.past;
 	edge.past = past;
 	if let Some(scroll) = super::scroller(doc, prefs) {
+		let x = doc.zoom_of(scroll).local(drag.at * drag.width);
 		doc.style(scroll)
-			.set(P::Transform, Transform::translate_x(drag.at * drag.width));
+			.set(P::Transform, Transform::translate_x(x));
 	}
 	if crossed {
 		crate::view::defer(doc, |app| touch::haptic(app, Haptic::Light));

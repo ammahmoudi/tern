@@ -1262,7 +1262,7 @@ fn sync_from_app(app: &mut Tern, force_git: bool) {
 	m.omp_theme_light = app.session.themes.chosen(false, None);
 	m.omp_has_themes = omp_choice.dark.is_some() || omp_choice.light.is_some();
 	m.theme_source = theme_source;
-	m.zoom = zoom::factor(app);
+	m.zoom = sheet_zoom(app);
 	m.prompt_look = prompt::look(app);
 	m.git_repo = git_repo;
 	m.git_key = git_key;
@@ -1736,6 +1736,16 @@ impl Reaction for Prefs {
 	}
 }
 
+/// The zoom the sheet's pages are drawn at: the window's, or the phone
+/// chrome's where they fill the phone shell.
+fn sheet_zoom(app: &Tern) -> f32 {
+	if super::phone::on(app) {
+		zoom::phone_factor(app)
+	} else {
+		zoom::factor(app)
+	}
+}
+
 fn present(app: &mut Tern) {
 	let stacked = super::phone::on(app);
 	let kit = app.prefs.kit;
@@ -1743,7 +1753,7 @@ fn present(app: &mut Tern) {
 	let open = is_open(app);
 	let window = open && !stacked;
 	dim(&mut app.ui, app.stage.root(), window);
-	let zoom = zoom::factor(app);
+	let zoom = sheet_zoom(app);
 	let wide = if window {
 		let wide = roomy(app, zoom);
 		kit::set_wide(&mut app.ui, kit, wide);

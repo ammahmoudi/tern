@@ -697,7 +697,9 @@ fn drag(app: &mut Tern, x: f32, won: bool) {
 	let Some((row, face)) = row_of(app, s.seq) else {
 		return;
 	};
-	let w = app.ui.rect(row).raw().w.max(1.0);
+	// In the row's own px, as the lanes are sized and the face is moved.
+	let dx = app.ui.zoom_of(face).local(dx);
+	let w = app.ui.local_rect(row).raw().w.max(1.0);
 	s.at = (s.base + dx).clamp(-w, w);
 	let past = s.at.abs() > w * COMMIT;
 	if past != s.past {

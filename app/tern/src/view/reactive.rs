@@ -353,8 +353,7 @@ pub(super) fn provide_structural(app: &mut Tern) {
 	app.ui.provide(root, app.theme);
 	app.ui.provide(root, SessionVersion(app.session.version));
 	app.ui.provide(root, active);
-	app.ui
-		.provide(root, super::zoom::UiZoom(super::zoom::factor(app)));
+	app.ui.provide(root, super::zoom::UiZoom::of(app));
 	app.ui.provide(root, super::sessions::chip(app));
 	app.ui.provide(root, super::tabswipe::gate_input(app));
 }

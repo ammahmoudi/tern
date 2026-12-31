@@ -113,6 +113,13 @@ fn a_small_phone_keeps_settings_inside_their_cards() {
 }
 
 #[test]
+fn a_phone_keeps_settings_inside_their_cards_at_a_large_interface_font() {
+	let setup = ["phone", "ready", "ui-font-size 22", "locale de"];
+	check("settings-phone-font", 320.0, 568.0, &setup);
+	check("settings-phone-font", 390.0, 844.0, &setup);
+}
+
+#[test]
 fn a_narrow_window_keeps_settings_inside_their_cards() {
 	check("settings-narrow", 440.0, 560.0, &["ready", "locale de"]);
 }

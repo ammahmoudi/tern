@@ -444,7 +444,7 @@ fn down(doc: &mut Document, list: NodeId, ev: &mut Event, line: &str) {
 	}
 	let face = ev.current;
 	let (x, y) = (ev.x, ev.y);
-	let width = doc.rect(face).raw().w;
+	let width = doc.local_rect(face).raw().w;
 	let Some(drag) = doc.state_mut::<DragState>(list) else {
 		return;
 	};
@@ -497,7 +497,7 @@ fn moved(doc: &mut Document, list: NodeId, ev: &mut Event) {
 		doc.set_pointer_capture(current);
 		doc.add_class(w.face, "ta-drag");
 	}
-	let raw = (w.from + d.x).min(0.0);
+	let raw = (w.from + doc.zoom_of(w.face).local(d.x)).min(0.0);
 	w.at = if raw > 0.0 { raw.sqrt() } else { raw };
 	let commit = -w.at > w.width * COMMIT;
 	let crossed = commit != w.commit;

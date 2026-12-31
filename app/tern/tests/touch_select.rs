@@ -1553,7 +1553,13 @@ fn a_byte_picked_low_on_a_hex_page_ends_above_the_inspector() {
 			run(&mut session, &format!("home-indicator {home}"));
 			run(&mut session, &format!("size {width} {height} 3"));
 			open_page(&mut session, &path);
-			tap_at(&mut session, 200.0, (height - 154) as f32);
+			// The middle of the row there: its bytes don't fill its height.
+			let low = (height - 154) as f32;
+			let ui = &session.app().ui;
+			let rows = ui.query_all(".ed-hx-row").unwrap();
+			let mut rows = rows.iter().map(|&n| ui.rect_now(n).raw());
+			let row = rows.find(|r| r.y <= low && low < r.bottom()).unwrap();
+			tap_at(&mut session, 200.0, row.center().y);
 			// The inspector rises into place.
 			run(&mut session, "wait 800");
 			let ui = &session.app().ui;

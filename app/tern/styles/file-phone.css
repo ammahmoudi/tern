@@ -416,7 +416,8 @@
 			}
 			/* iOS's bar Done: the bold accent word, a 44pt target, no fill */
 			.fp-done {
-				height: var(--tp-ctl);
+				zoom: var(--ph-zoom, 1);
+				height: calc(var(--tp-ctl) / var(--ph-zoom, 1));
 				min-width: var(--tp-ctl);
 				padding: 0 10px;
 				border-radius: 22px;

@@ -1368,6 +1368,13 @@ fn font_row(
 	}
 	let (get, set): (Get<Settings, bool>, Set<Settings, bool>) = match style {
 		FontStyle::Regular => {
+			// On the phone, as a pinch does, it leaves an interface size nobody
+			// set unset: pinning it here would resize the shell's chrome.
+			let set: Set<Settings, i64> = if model.phone {
+				|s, v| s.font_size = size(v)
+			} else {
+				|s, v| s.set_font_size(size(v))
+			};
 			stepper_input(
 				doc,
 				prefs,
@@ -1375,7 +1382,7 @@ fn font_row(
 				ctl,
 				&stencil_i18n::tr!("prefs.appearance.font_size"),
 				|s| i64::from(s.font_size),
-				|s, v| s.set_font_size(size(v)),
+				set,
 				SIZES,
 			);
 			return;

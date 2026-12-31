@@ -59,6 +59,14 @@
 		}
 	}
 
+	/* what it holds sizes with the shell's chrome (--ph-zoom, view/zoom.rs); the
+	   sheet and its foot don't, moved and clipped in window px */
+	.ps-head,
+	.ps-body,
+	.ps-foot > * {
+		zoom: var(--ph-zoom, 1);
+	}
+
 	/* short of Large Rust clips off what the sheet overhangs the screen's foot by
 	   (phone_sheet.rs `Geom::clip`); at Medium its hairline moves inside, as the clip takes the
 	   outer one */
@@ -99,6 +107,10 @@
 		min-height: 52px;
 		/* symmetric, so the middle column is the sheet's middle */
 		padding: 0 var(--ps-card-in) 8px;
+	}
+	/* a pushed page's title comes first: Back's name gives way to its glyph */
+	.ps-sheet.ps-pushed > .ps-head {
+		grid-template-columns: minmax(44px, 1fr) minmax(0, auto) minmax(max-content, 1fr);
 	}
 	/* the pane & tab sheet heads with what it acts on: the pane's icon, then
 	   its name and line read from it, left-aligned, out to Done (a share
@@ -232,7 +244,7 @@
 		overflow-y: auto;
 		overscroll-behavior-y: contain;
 		scrollbar-width: none;
-		--ps-body-pad: max(16px, calc(var(--tn-home) * 0.6));
+		--ps-body-pad: max(16px, calc(var(--tn-home) * 0.6 / var(--ph-zoom, 1)));
 		padding-bottom: var(--ps-body-pad);
 		scroll-padding: 12px 0 var(--ps-body-pad);
 		touch-action: pan-y;
@@ -243,10 +255,11 @@
 		touch-action: none;
 	}
 	.ps-sheet.has-foot .ps-body {
-		/* Start with one primary action. The sheet measures the actual foot:
-		   reserve that room both at the end of the page and on field reveal. */
+		/* Start with one primary action. The sheet measures the actual foot
+		   (window px): reserve that room both at the end of the page and on
+		   field reveal. */
 		--ps-foot-height: calc(var(--ps-foot-pad) + 62px);
-		--ps-body-pad: calc(var(--ps-foot-height) + 12px);
+		--ps-body-pad: calc(var(--ps-foot-height) / var(--ph-zoom, 1) + 12px);
 	}
 	.ps-page[hidden] {
 		display: none;
@@ -582,8 +595,7 @@
 	   button */
 	body > .toast.ps-undo {
 		top: auto;
-		bottom: calc(var(--tn-home) + 12px);
-		zoom: 1;
+		bottom: calc(var(--tn-home) / var(--ph-zoom, 1) + 12px);
 		display: flex;
 		align-items: center;
 		gap: 10px;

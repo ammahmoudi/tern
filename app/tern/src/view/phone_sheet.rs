@@ -991,7 +991,8 @@ fn show_head(ui: &mut Document, o: &Open) {
 /// Slides page `page` in from `share` of the window's width on a smooth
 /// spring, fading in.
 fn slide(ui: &mut Document, page: NodeId, share: f32) {
-	let from = f64::from(ui.viewport.w * share);
+	let from = ui.viewport.w * share;
+	let from = f64::from(ui.zoom_of(page).local(from));
 	SpringAnimation::smooth().run(
 		ui,
 		page,
@@ -1698,6 +1699,7 @@ pub fn undo_toast(app: &mut Tern, text: &str, undo: impl Fn(&mut Tern) + 'static
 		app.ui.add_class(toast, "ps-over-bar");
 	}
 	if let Some(bottom) = clear_of(app) {
+		let bottom = app.ui.zoom_of(toast).local(bottom);
 		app.ui.style(toast).set(P::Bottom, bottom);
 	}
 }
