@@ -5,13 +5,15 @@
 
 use std::{
 	path::{Path, PathBuf},
+	process::Command,
 	thread,
 	time::{Duration, Instant},
 };
 
 use serde_json::Value;
 use stencil_term::{
-	Config, PromptConfig, PromptStyle, ShellIntegration, SpawnOptions, Tee, Terminal,
+	Config, Event, PromptConfig, PromptStyle, ShellIntegration, SpawnOptions, Tee, Terminal,
+	completion::{self, ItemKind, Request},
 	prompt_bar::{BarState, StyledRun},
 };
 
@@ -77,6 +79,7 @@ impl Session {
 		let pane = [
 			("TERN_PROMPT_ENV".to_owned(), PROMPT_ENV.to_owned()),
 			("TERN_PROMPT_FILE".to_owned(), file.to_string_lossy().into_owned()),
+			("TERN_COMPLETE".to_owned(), "1".to_owned()),
 		];
 		let program = nu.to_string_lossy();
 		let term = Terminal::spawn_with(
@@ -148,6 +151,29 @@ impl Session {
 		self.prompt(count)
 	}
 
+	/// Types `line` and Tab, and returns what nu asks the terminal to list.
+	/// `None` (the test skips) when this nu is too old to ask.
+	fn tab(&mut self, line: &str) -> Option<Request> {
+		self.term.write(format!("{line}\t").as_bytes());
+		let asks = nu_minor()? >= 116;
+		let mut asked = None;
+		let deadline = Instant::now() + PATIENCE;
+		while asks && asked.is_none() {
+			assert!(Instant::now() < deadline, "nu asked nothing: {}", dump(&self.term));
+			self.term.pump();
+			asked = self
+				.term
+				.events()
+				.into_iter()
+				.find_map(|event| match event {
+					Event::Completion(request) => Some(request),
+					_ => None,
+				});
+			thread::sleep(Duration::from_millis(20));
+		}
+		asked
+	}
+
 	/// The shell state of the last prompt (`npp;s`).
 	fn state(&self) -> Value {
 		let at = self
@@ -174,6 +200,13 @@ impl Session {
 			.cloned()
 			.unwrap_or_else(|| panic!("no prompt character in {:?}", bar.bar.prefix))
 	}
+}
+
+/// The minor version of the `nu` on `PATH`.
+fn nu_minor() -> Option<u32> {
+	let version = Command::new(which("nu")?).arg("--version").output().ok()?;
+	let version = String::from_utf8(version.stdout).ok()?;
+	version.split('.').nth(1)?.parse().ok()
 }
 
 /// Writes `style`'s control file line, replacing the file at once as Tern
@@ -429,4 +462,61 @@ fn nu_keeps_its_own_prompt_with_imported_and_switches_at_the_next_prompt() {
 	});
 	assert!(back, "{}", dump(&session.term));
 	assert!(live_bar(&session.term).is_none(), "{}", dump(&session.term));
+}
+
+#[test]
+fn nu_lists_its_completions_in_tern_and_inserts_the_pick() {
+	let home = Home::new("nu-complete");
+	home.write("a b", "");
+	home.write("a-dir/file", "");
+	let Some(mut session) = Session::start(&home, CONFIG, &home.dir, PromptStyle::Lean) else {
+		return;
+	};
+	session.prompt(1);
+	let row = session.run("^sh -c 'exit 3'");
+	let states = states_sent(&session.raw);
+	// What follows the cursor stays, as does a character of several bytes
+	// before it.
+	let Some(request) = session.tab("print é a| tail\x1b[D\x1b[D\x1b[D\x1b[D\x1b[D\x1b[D") else {
+		return;
+	};
+	assert_eq!((request.prefix.as_str(), request.cursor), ("a", "print é a".len()));
+	assert!(request.finds && !request.more);
+	let shown: Vec<_> = request
+		.items
+		.iter()
+		.map(|item| (item.word.as_str(), item.kind, item.suffix.as_deref()))
+		.collect();
+	assert_eq!(shown, [("a b", ItemKind::File, None), ("a-dir", ItemKind::Dir, Some("/"))]);
+	session.term.write(&completion::ack(request.id));
+	session
+		.term
+		.write(&completion::pick(request.id, "a b", "a"));
+	// The pick goes in as nu quotes it.
+	let picked = session.wait(|term| row_text(term, row).trim() == "print é `a b`| tail");
+	assert!(picked, "{}", dump(&session.term));
+	// Tab was no command: the prompt still tells of the last one.
+	assert_eq!(states_sent(&session.raw), states, "{}", dump(&session.term));
+	session.term.write(b"\x15\x0b");
+	session.run("");
+	assert_eq!(session.state()["status"], 3, "{}", session.state());
+}
+
+#[test]
+fn nu_opens_its_own_menu_when_the_terminal_shows_no_list() {
+	let home = Home::new("nu-complete-unanswered");
+	home.write("one-file", "");
+	home.write("one-more", "");
+	let Some(mut session) = Session::start(&home, CONFIG, &home.dir, PromptStyle::Lean) else {
+		return;
+	};
+	session.prompt(1);
+	let Some(request) = session.tab("print on") else {
+		return;
+	};
+	let ended = session.wait_raw(|_, raw| count(raw, b"\x1b_cmp;end;") > 0);
+	assert!(ended, "request {}: {}", request.id, dump(&session.term));
+	session.term.write(b"\t");
+	let menu = session.wait(|term| screen_text(term).to_lowercase().contains("one-more"));
+	assert!(menu, "{}", dump(&session.term));
 }

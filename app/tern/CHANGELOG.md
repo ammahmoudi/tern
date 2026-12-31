@@ -16,6 +16,7 @@ versions (`src/changelog.rs`).
 ### Added
 
 - **Your own STUN servers**: Settings › Hosts › Direct connections replaces the built-in ones with yours, or asks none
+- **Native completion in Nushell**: Tab opens Tern's completion list with Nushell's own suggestions, on macOS and Linux with Nushell 0.116 or later
 
 ### Changed
 

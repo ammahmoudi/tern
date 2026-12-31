@@ -102,10 +102,16 @@ nushell needs nothing in its configuration. The integration:
 
 A configuration that set up the native prompt by hand (a `pre_prompt` hook
 printing the `npp` state, a `PROMPT_COMMAND` that reads `TERN_PROMPT_FILE`)
-can go. Native completion (Settings › Terminal › Native completion) is
-zsh, bash and fish only; `cd dir; program` reports `dir` when the next
-prompt comes, as nu has no hook between the commands of a line. The
-integration needs nushell 0.103 or later.
+can go. `cd dir; program` reports `dir` when the next prompt comes, as nu
+has no hook between the commands of a line. The integration needs nushell
+0.103 or later.
+
+With **Native completion** on (Settings › Terminal), Tab lists nu's own
+completions, your completers' included, in Tern's popover. It needs nushell
+0.116 or later on macOS or Linux; elsewhere, and when your configuration
+binds Tab to anything but nu's completion menu, Tab stays as it is. If Tern
+doesn't answer (you turned the setting off with the shell open), Tab goes
+back to nu's menu from the next press on, until you open another shell.
 
 ## Detecting Tern from a shell
 

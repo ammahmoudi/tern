@@ -282,6 +282,9 @@ const SCRIPTS: &[(&str, &str)] = &[
 	// Sourced after the integration when they apply ([`nu_command`]).
 	("nu/ssh.nu", include_str!("../shell/nu/ssh.nu")),
 	("nu/acp.nu", include_str!("../shell/nu/acp.nu")),
+	("nu/tern-complete.nu", include_str!("../shell/nu/tern-complete.nu")),
+	// Run by the fish and nushell completion widgets.
+	("complete/read.sh", include_str!("../shell/complete/read.sh")),
 	// Read by the zsh and bash integrations.
 	("git/aliases.sh", include_str!("../shell/git/aliases.sh")),
 	// Run by every shell's `ssh` function; it keeps what each host got next to
@@ -684,26 +687,36 @@ fn inject_nu(args: &mut Vec<String>, env: &Env, dir: &Path, flags: &str) -> bool
 			return false;
 		}
 	}
-	let acp = env.text("TERN_ACP").is_some_and(|exe| !exe.is_empty());
-	args.extend(["-e".to_owned(), nu_command(dir, flags, acp)]);
+	args.extend(["-e".to_owned(), nu_command(dir, flags, env)]);
 	true
 }
 
+/// Whether nu is new enough for `tern-complete.nu`, which an older one may
+/// not even parse: a constant expression, so that `source` can depend on it.
+const NU_COMPLETES: &str = "(version).major > 0 or (version).minor >= 116";
+
 /// What nu runs through `-e`: `source` the integration, then `ssh.nu`
-/// unless the flags have `no-ssh`, then `acp.nu` when `acp` (the pane
-/// has `TERN_ACP`). nu defines a command whatever the code around it says,
+/// unless the flags have `no-ssh`, `acp.nu` when the pane has `TERN_ACP`
+/// and `tern-complete.nu` when it has `TERN_COMPLETE=1` and nu can read it
+/// ([`NU_COMPLETES`]). nu defines a command whatever the code around it says,
 /// so the ones that may not apply are files of their own, sourced or not.
-fn nu_command(dir: &Path, flags: &str, acp: bool) -> String {
+fn nu_command(dir: &Path, flags: &str, env: &Env) -> String {
 	let ssh = !flags.split_whitespace().any(|flag| flag == "no-ssh");
-	let files = [("tern-integration.nu", true), ("ssh.nu", ssh), ("acp.nu", acp)];
-	let sources: Vec<String> = files
-		.iter()
+	let acp = env.text("TERN_ACP").is_some_and(|exe| !exe.is_empty());
+	let complete = env.text("TERN_COMPLETE") == Some("1");
+	let path = |file| nu_raw_string(&dir.join("nu").join(file).to_string_lossy());
+	let mut sources: Vec<String> = [("tern-integration.nu", true), ("ssh.nu", ssh), ("acp.nu", acp)]
+		.into_iter()
 		.filter(|(_, wanted)| *wanted)
-		.map(|(file, _)| {
-			let path = dir.join("nu").join(file);
-			format!("source {}", nu_raw_string(&path.to_string_lossy()))
-		})
+		.map(|(file, _)| format!("source {}", path(file)))
 		.collect();
+	if complete {
+		let file = path("tern-complete.nu");
+		sources.push(format!(
+			"const tern_complete = if {NU_COMPLETES} {{ {file} }} else {{ null }}; source \
+			 $tern_complete"
+		));
+	}
 	sources.join("; ")
 }
 
@@ -1703,6 +1716,14 @@ mod tests {
 		let mut args = Vec::new();
 		assert!(inject("nu", &mut args, &mut env, &dir));
 		assert!(!args[1].contains("acp.nu"), "{args:?}");
+		assert!(!args[1].contains("tern-complete.nu"), "{args:?}");
+		// Native completion only with `TERN_COMPLETE=1`.
+		let mut env = base_env(Path::new("/tmp"));
+		env.set("TERN_COMPLETE", "1");
+		let mut args = Vec::new();
+		assert!(inject("nu", &mut args, &mut env, &dir));
+		assert!(args[1].starts_with(&format!("{integration}{ssh}; ")), "{args:?}");
+		assert!(args[1].contains(&file("tern-complete.nu")), "{args:?}");
 		// A command, a script, its own `-e`, an option with its value missing
 		// or one this does not know runs as given.
 		for given in [

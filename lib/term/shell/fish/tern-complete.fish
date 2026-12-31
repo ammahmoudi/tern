@@ -19,9 +19,9 @@
 # terminal so.
 #
 # fish's `read` cannot wait with a timeout, so the answer is read by `sh`,
-# `stty` and `dd`. Tab is taken over at the first prompt, once the user's
-# configuration has run, and left alone when that configuration binds it;
-# `_tern_complete_skip` then says so.
+# `stty` and `dd` (../complete/read.sh). Tab is taken over at the first
+# prompt, once the user's configuration has run, and left alone when that
+# configuration binds it; `_tern_complete_skip` then says so.
 
 status is-interactive; or return 0
 test "$TERN_COMPLETE" = 1; or return 0
@@ -30,42 +30,7 @@ set -q TMUX; or set -q STY; or set -q ZELLIJ; and return 0
 set --global __tern_cmp_id 0
 set --global _tern_complete_skip ''
 
-# Reads the terminal's answer to request `$1`: everything up to its `pick`,
-# `none` or `find`, or what arrived within 300 ms when no `ok` did. With `$2`
-# set the request was acked before: it waits for as long as it takes.
-set --global __tern_cmp_reader '
-esc=$(printf "\033")
-st="$esc\\\\"
-exec </dev/tty
-old=$(stty -g)
-acked=$2
-if [ -n "$acked" ]; then
-	stty -echo -icanon min 1 time 0
-else
-	stty -echo -icanon min 0 time 3
-fi
-buf=
-while :; do
-	chunk=$(dd bs=1024 count=1 2>/dev/null; echo x)
-	chunk=${chunk%x}
-	if [ -z "$chunk" ]; then
-		[ -n "$acked" ] || break
-		continue
-	fi
-	buf=$buf$chunk
-	if [ -z "$acked" ]; then
-		case $buf in
-			*"${esc}_cmp;ok;$1$st"*) acked=1; stty min 1 time 0 ;;
-			*) continue ;;
-		esac
-	fi
-	case $buf in
-		*"${esc}_cmp;pick;$1;"*"$st"*|*"${esc}_cmp;none;$1;"*"$st"*|*"${esc}_cmp;find;$1;"*"$st"*) break ;;
-	esac
-done
-stty "$old"
-printf "%s" "$buf"
-'
+set --global __tern_cmp_reader (status dirname)/../complete/read.sh
 
 # (`string` reads only a pipe that is its own, not a function's input.)
 function __tern_cmp_escape --description "Prints each argument escaped for a JSON string, one per line"
@@ -252,7 +217,7 @@ function __tern_complete --description "Tab: completion in Tern's native list"
 	set -l request '{"v":1,"id":'$id',"prefix":'(__tern_cmp_json "$token")',"line":'(__tern_cmp_json "$line")',"cursor":'$cursor','(__tern_cmp_items (seq (count $words)))',"find":true}'
 	printf '\e_cmp;q;%s\e\\\\' $request >/dev/tty
 
-	set -l answer (command sh -c $__tern_cmp_reader sh $id | string collect)
+	set -l answer (command sh $__tern_cmp_reader $id 3 | string collect)
 	set -l acked (string match -qr -- '\e_cmp;ok;'$id'\e\\\\' "$answer"; and echo 1)
 	set -l reply
 	if test -n "$acked"
@@ -261,7 +226,7 @@ function __tern_complete --description "Tab: completion in Tern's native list"
 		while not set reply (string match -r -- '\e_cmp;(pick|none);'$id';(.*?)\e\\\\' "$chunk")
 			set -l find (string match -r -- '\e_cmp;find;'$id';(.*?)\e\\\\' "$chunk"); or break
 			__tern_cmp_found $id $find[2]
-			set chunk (command sh -c $__tern_cmp_reader sh $id 1 | string collect)
+			set chunk (command sh $__tern_cmp_reader $id | string collect)
 			set answer "$answer$chunk"
 		end
 	end

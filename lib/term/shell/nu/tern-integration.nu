@@ -34,9 +34,10 @@
 # is marked finished: there it reads as the command's own, and an interactive
 # program's output gets no native view.
 #
-# `ssh` (ssh.nu, which gives the host a TERM it knows) and the ACP agent
-# CLIs (acp.nu) are files of their own, which the terminal has nu read after
-# this one only when they apply: a nu command can't be defined conditionally.
+# `ssh` (ssh.nu, which gives the host a TERM it knows), the ACP agent CLIs
+# (acp.nu) and native completion (tern-complete.nu) are files of their own,
+# which the terminal has nu read after this one only when they apply: a nu
+# command can't be defined conditionally.
 #
 # `tern`'s command line completes through the Tern that started the shell,
 # which names itself in TERN_EXE: the integration wraps nu's external
@@ -191,6 +192,13 @@ do --env {
 		# What `?` at an empty prompt runs (below), when Tern's executable is
 		# known.
 		ask: null
+		# What Tab runs (tern-complete.nu), and the command line of its key
+		# binding.
+		complete: null
+		complete_command: "do --env $env.__tern.complete"
+		# While that runs: the last command's status and duration, which the
+		# programs it starts would replace.
+		kept: null
 	}
 
 	# Takes the prompt variables: one that isn't the integration's was set
@@ -420,6 +428,10 @@ do --env {
 	# First of the prompt hooks: the command that ran is done, before
 	# anything the user's hooks print.
 	let finished = {||
+		if $env.__tern.kept != null {
+			load-env $env.__tern.kept
+			return
+		}
 		do --env $unhint
 		if $env.__tern.ran and $marks {
 			do $emit $"\e]133;D;($env.LAST_EXIT_CODE? | default 0)\a"
@@ -429,6 +441,11 @@ do --env {
 
 	# Last of the prompt hooks: what the user's hooks changed is in.
 	let prompt = {||
+		# Back from Tab: it is still the same prompt.
+		if $env.__tern.kept != null {
+			$env.__tern.kept = null
+			return
+		}
 		let rf = ($env.__tern.resume_file? | default "")
 		if ($rf | is-not-empty) {
 			$env.__tern.resume_file = ""
@@ -478,6 +495,13 @@ do --env {
 	let execute = {||
 		let line = (commandline)
 		if ($line | str trim | is-empty) or $line == $ask_command { return }
+		if $line == $env.__tern.complete_command {
+			$env.__tern.kept = {
+				LAST_EXIT_CODE: ($env.LAST_EXIT_CODE? | default 0)
+				CMD_DURATION_MS: ($env.CMD_DURATION_MS? | default "")
+			}
+			return
+		}
 		# A key binding's block (`executehostcommand`) that opens with a
 		# comment line marks itself as no command of the user's: atuin's
 		# Ctrl+R puts its `# <uuid>` token there, which history skips too.
