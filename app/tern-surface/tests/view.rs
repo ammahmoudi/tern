@@ -6729,8 +6729,10 @@ fn a_pasted_texts_preview_keeps_its_lines_when_the_first_overflows() {
 fn chat_draft_starts_on_the_side_of_its_first_strong_character() {
 	let mut pane = Pane::new();
 	pane.frame(json!([
-		["add", "dock", "s1", null, {"id": "line", "k": "row", "p": {"role": "omp.composer.line"}, "c": [
-			{"id": "draft", "k": "editor", "p": {"grow": 1}},
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "line", "k": "row", "p": {"role": "omp.composer.line"}, "c": [
+				{"id": "draft", "k": "editor", "p": {"grow": 1}},
+			]},
 		]}],
 		["focus", "draft"],
 	]));
